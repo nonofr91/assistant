@@ -94,21 +94,36 @@
 						<StopIcon :size="20" />
 					</template>
 				</NcButton>
-				<NcButton v-else-if="!audioChatAvailable || chatContent || disabled"
-					class="input-area__button-box__button"
-					:aria-label="submitBtnAriaText"
-					:disabled="disabled || isUploading || !chatContent.trim() || chatContentTooLong"
-					variant="primary"
-					@click="onSubmitText">
-					<template #icon>
-						<SendIcon :size="20" />
-					</template>
-				</NcButton>
-				<AudioRecorderWrapper v-else
-					v-model:is-recording="isRecording"
-					:compact="true"
-					:disabled="disabled"
-					@new-recording="onNewRecording" />
+				<template v-else>
+					<NcButton v-if="dictationAvailable"
+						class="input-area__button-box__button"
+						:aria-label="dictateBtnAriaText"
+						:title="dictateBtnAriaText"
+						:disabled="disabled || isUploading || isTranscribing"
+						@click="startDictation">
+						<template #icon>
+							<NcLoadingIcon v-if="isTranscribing" :size="20" />
+							<MicrophoneVariantIcon v-else :size="20" />
+						</template>
+					</NcButton>
+					<AudioRecorderWrapper v-if="recorderVisible"
+						ref="recorder"
+						v-model:is-recording="isRecording"
+						:compact="true"
+						:disabled="disabled"
+						@new-recording="onNewRecording"
+						@recording-ended="onRecordingEnded" />
+					<NcButton v-else
+						class="input-area__button-box__button"
+						:aria-label="submitBtnAriaText"
+						:disabled="disabled || isUploading || !chatContent.trim() || chatContentTooLong"
+						variant="primary"
+						@click="onSubmitText">
+						<template #icon>
+							<SendIcon :size="20" />
+						</template>
+					</NcButton>
+				</template>
 			</div>
 		</div>
 	</div>
@@ -119,6 +134,7 @@ import BellOutlineIcon from 'vue-material-design-icons/BellOutline.vue'
 import BellRingOutlineIcon from 'vue-material-design-icons/BellRingOutline.vue'
 import CloseIcon from 'vue-material-design-icons/Close.vue'
 import FolderPlusOutlineIcon from 'vue-material-design-icons/FolderPlusOutline.vue'
+import MicrophoneVariantIcon from 'vue-material-design-icons/MicrophoneVariant.vue'
 import PlusIcon from 'vue-material-design-icons/Plus.vue'
 import SendIcon from 'vue-material-design-icons/Send.vue'
 import StopIcon from 'vue-material-design-icons/Stop.vue'
@@ -138,7 +154,7 @@ import { generateOcsUrl } from '@nextcloud/router'
 import axios from '@nextcloud/axios'
 import { getFilePickerBuilder, showError } from '@nextcloud/dialogs'
 import { loadState } from '@nextcloud/initial-state'
-import { MAX_ATTACHED_FILES, MAX_TEXT_INPUT_LENGTH } from '../../constants.js'
+import { MAX_ATTACHED_FILES, MAX_TEXT_INPUT_LENGTH, TASK_STATUS_INT } from '../../constants.js'
 import { uploadInputFile } from '../../utils.js'
 
 /*
@@ -154,6 +170,7 @@ export default {
 	components: {
 		AudioRecorderWrapper,
 		BellOutlineIcon,
+		MicrophoneVariantIcon,
 		BellRingOutlineIcon,
 		CloseIcon,
 		DocumentPreviews,
@@ -226,8 +243,12 @@ export default {
 			chooseFromNextcloudText: t('assistant', 'Select from Nextcloud'),
 			isRecording: false,
 			isUploading: false,
+			isTranscribing: false,
+			dictationMode: false,
+			dictateBtnAriaText: t('assistant', 'Dictate text'),
 			attachedFileIds: [],
 			audioChatAvailable: loadState('assistant', 'audio_chat_available', false),
+			sttAvailable: loadState('assistant', 'speech_to_text_available', false),
 			multimodalChatAvailable: loadState('assistant', 'multimodal_chat_available', false),
 			picker: (callback) => getFilePickerBuilder(t('assistant', 'Choose a file'))
 				.setMultiSelect(true)
@@ -263,6 +284,13 @@ export default {
 			return this.isNotifyEnabled
 				? this.notifyEnabledTitle
 				: this.notifyDisabledTitle
+		},
+		dictationAvailable() {
+			return this.sttAvailable && !this.disabled && !this.isRecording
+		},
+		recorderVisible() {
+			return !this.disabled
+				&& (this.isRecording || this.dictationMode || (this.audioChatAvailable && !this.chatContent))
 		},
 	},
 
@@ -313,6 +341,10 @@ export default {
 			})
 		},
 		onNewRecording(blob) {
+			if (this.dictationMode) {
+				this.transcribeRecording(blob)
+				return
+			}
 			const url = generateOcsUrl('/apps/assistant/api/v1/input-file')
 			const formData = new FormData()
 			formData.append('data', blob)
@@ -326,6 +358,71 @@ export default {
 				)
 				console.error(error)
 			})
+		},
+		startDictation() {
+			this.dictationMode = true
+			this.$nextTick(() => {
+				const startPromise = this.$refs.recorder?.start()
+				// start() reports mic failures itself; clear the mode if recording never began
+				Promise.resolve(startPromise).then(() => {
+					if (!this.isRecording) {
+						this.dictationMode = false
+					}
+				})
+			})
+		},
+		onRecordingEnded() {
+			this.dictationMode = false
+		},
+		async transcribeRecording(blob) {
+			this.isTranscribing = true
+			try {
+				const formData = new FormData()
+				formData.append('data', blob)
+				formData.append('filename', 'chat-input.wav')
+				const upload = await axios.post(generateOcsUrl('/apps/assistant/api/v1/input-file'), formData)
+				const fileId = upload.data.ocs.data.fileId
+				const schedule = await axios.post(
+					generateOcsUrl('/apps/assistant/api/v1/file-action/{fileId}/core:audio2text', { fileId }),
+				)
+				const transcript = await this.pollTranscriptionTask(schedule.data.ocs.data.taskId)
+				const text = (transcript ?? '').trim()
+				if (text) {
+					this.$emit('update:chatContent', this.chatContent ? this.chatContent + ' ' + text : text)
+				}
+				this.focus()
+			} catch (error) {
+				showError(
+					t('assistant', 'Could not transcribe the recorded audio')
+					+ '. ' + t('assistant', 'Please try again and inform the server administrators if this issue persists.'),
+				)
+				console.error(error)
+			} finally {
+				this.isTranscribing = false
+			}
+		},
+		pollTranscriptionTask(taskId) {
+			const poll = (resolve, reject, attempts) => {
+				axios.get(generateOcsUrl('taskprocessing/task/{taskId}', { taskId }))
+					.then(response => {
+						const task = response.data?.ocs?.data?.task
+						if (!task) {
+							reject(new Error('Empty task response'))
+							return
+						}
+						if (task.status === TASK_STATUS_INT.successful) {
+							resolve(task.output?.output)
+						} else if (task.status === TASK_STATUS_INT.failed || task.status === TASK_STATUS_INT.cancelled) {
+							reject(new Error(task.userFacingErrorMessage || 'Transcription task failed'))
+						} else if (attempts >= 240) {
+							reject(new Error('Transcription task timed out'))
+						} else {
+							setTimeout(() => poll(resolve, reject, attempts + 1), 1000)
+						}
+					})
+					.catch(reject)
+			}
+			return new Promise((resolve, reject) => poll(resolve, reject, 0))
 		},
 		onSubmitText(e) {
 			if (!this.chatContentTooLong && !this.isUploading) {
