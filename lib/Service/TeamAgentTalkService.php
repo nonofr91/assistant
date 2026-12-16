@@ -1796,19 +1796,31 @@ class TeamAgentTalkService {
 	}
 
 	/**
-	 * Release the pending actions of a confirmation follow-up that will never
-	 * answer them, because it was stopped or it failed: their confirmation
-	 * was already retired when the follow-up was scheduled, so they can never
-	 * be answered anymore. Left in place they would make every later run of
-	 * an assignment skip as if a confirmation were still waiting.
+	 * Release pending actions that can never be answered, because their
+	 * confirmation is no longer pending: either it was already retired when
+	 * its follow-up was scheduled, or the tracked confirmation message was
+	 * deleted in Talk. Left in place, they would make every later run of an
+	 * assignment skip as if a confirmation were still waiting.
 	 *
 	 * Pending actions whose confirmation is still pending are kept: the
-	 * user can still answer it.
+	 * user can still answer it. A confirmation whose message cannot be
+	 * checked is treated as pending too — a temporary lookup failure is
+	 * not a deletion.
+	 *
+	 * @return bool true when the pending actions were released
 	 */
-	private function releaseUnanswerablePendingActions(Session $session): void {
-		if ($session->getAgencyPendingActions() === null
-			|| $session->getAgencyConfirmationCommentId() !== null) {
-			return;
+	public function releaseUnanswerablePendingActions(Session $session): bool {
+		if ($session->getAgencyPendingActions() === null) {
+			return false;
+		}
+		$commentId = $session->getAgencyConfirmationCommentId();
+		if ($commentId !== null) {
+			if ($this->confirmationMessageExists($session->getAgencyConfirmationRoomToken(), $commentId)) {
+				return false;
+			}
+			// the confirmation message is gone: it can never be answered
+			$session->setAgencyConfirmationCommentId(null);
+			$session->setAgencyConfirmationRoomToken(null);
 		}
 		$session->setAgencyPendingActions(null);
 		$session->setAgencyConversationToken(null);
@@ -1817,6 +1829,34 @@ class TeamAgentTalkService {
 		} catch (Exception $e) {
 			$this->logger->error('Failed to release the pending actions of an unanswered confirmation follow-up', ['exception' => $e]);
 		}
+		return true;
+	}
+
+	/**
+	 * Whether the tracked confirmation message still exists in Talk and can
+	 * still be answered: false when the room or the message is definitively
+	 * gone, true when it exists or when the lookup failed — a temporary
+	 * failure is not a deletion.
+	 */
+	private function confirmationMessageExists(?string $roomToken, int $commentId): bool {
+		if ($roomToken === null) {
+			return false;
+		}
+		try {
+			$this->getRoomByToken($roomToken);
+		} catch (\OCA\Talk\Exceptions\RoomNotFoundException) {
+			return false;
+		} catch (\Throwable) {
+			return true;
+		}
+		try {
+			/** @var \OCA\Talk\Chat\CommentsManager $commentsManager */
+			$commentsManager = Server::get(\OCA\Talk\Chat\CommentsManager::class);
+			$comment = $commentsManager->getCommentsById([(string)$commentId])[(string)$commentId] ?? null;
+		} catch (\Throwable) {
+			return true;
+		}
+		return $comment !== null;
 	}
 
 	/**

@@ -226,8 +226,14 @@ class AssignmentsService {
 				throw new InternalException(previous: $e);
 			}
 			if ($session->getAgencyPendingActions() !== null) {
-				$this->logger->debug('Skipping assignment run as the last run still has pending actions');
-				return;
+				if ($this->teamAgentTalkService->releaseUnanswerablePendingActions($session)) {
+					// the confirmation can never be answered anymore (retired, or its
+					// Talk message was deleted): the run proceeds instead of skipping
+					$this->logger->debug('Released the pending actions of an unanswerable confirmation for assignment ' . $assignmentId);
+				} else {
+					$this->logger->debug('Skipping assignment run as the last run still has pending actions');
+					return;
+				}
 			}
 			$assignment = $this->assignmentMapper->find($userId, $assignmentId);
 			if ($assignment->getRequesterUserId() !== null

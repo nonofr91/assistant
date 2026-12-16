@@ -454,6 +454,59 @@ class AssignmentsServiceTest extends TestCase {
 	}
 
 	/**
+	 * Pending actions whose confirmation can still be answered block the run:
+	 * the user may still approve or reject them, so the assignment waits.
+	 */
+	public function testScheduledRunIsSkippedWhileActionsAreStillAnswerable(): void {
+		$session = $this->makeSession();
+		$session->setAgencyPendingActions('[{"name":"upload_file"}]');
+		$this->sessionMapper->method('getUserSessionForAssignment')
+			->with(self::TEAM_AGENT_USER_ID, 9)
+			->willReturn($session);
+		$this->teamAgentTalkService->method('releaseUnanswerablePendingActions')
+			->with($session)
+			->willReturn(false);
+
+		$this->assignmentMapper->expects(self::never())->method('find');
+		$this->assignmentMapper->expects(self::never())->method('update');
+		$this->teamAgentTalkService->expects(self::never())->method('postAssignmentRunMarker');
+		$this->chatService->expects(self::never())->method('createMessage');
+		$this->chatService->expects(self::never())->method('scheduleAssignmentMessageGeneration');
+
+		$this->service->scheduleAssignmentRun(self::TEAM_AGENT_USER_ID, 9);
+	}
+
+	/**
+	 * Pending actions that can never be answered anymore (their confirmation
+	 * was retired, or its Talk message was deleted) are released and the run
+	 * proceeds, instead of skipping forever. This also unstucks sessions that
+	 * were left in that state before the release existed.
+	 */
+	public function testScheduledRunProceedsAfterReleasingUnanswerableActions(): void {
+		$session = $this->makeSession();
+		$session->setAgencyPendingActions('[{"name":"upload_file"}]');
+		$this->sessionMapper->method('getUserSessionForAssignment')
+			->with(self::TEAM_AGENT_USER_ID, 9)
+			->willReturn($session);
+		$this->teamAgentTalkService->method('releaseUnanswerablePendingActions')
+			->with($session)
+			->willReturn(true);
+		$assignment = $this->assignmentWithRequester(9);
+		$this->assignmentMapper->method('find')
+			->with(self::TEAM_AGENT_USER_ID, 9)
+			->willReturn($assignment);
+		$this->teamAgentsService->method('canRequesterAccessTeamAgent')
+			->with($session, self::REQUESTER_USER_ID)
+			->willReturn(true);
+
+		$this->teamAgentTalkService->expects(self::once())->method('postAssignmentRunMarker');
+		$this->chatService->expects(self::once())->method('createMessage');
+		$this->chatService->expects(self::once())->method('scheduleAssignmentMessageGeneration');
+
+		$this->service->scheduleAssignmentRun(self::TEAM_AGENT_USER_ID, 9);
+	}
+
+	/**
 	 * The team agent access of the requester is re-checked on every run: a requester
 	 * who lost it must not get further runs of the task they ordered, delivered
 	 * into their Talk thread with their memories.

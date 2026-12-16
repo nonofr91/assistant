@@ -234,6 +234,40 @@ class TeamAgentTalkServiceTest extends TestCase {
 	}
 
 	/**
+	 * A tracked confirmation without any room token can never be answered:
+	 * its pending actions are released together with the confirmation fields.
+	 */
+	public function testReleaseUnanswerablePendingActionsClearsATrackedConfirmationWithoutRoom(): void {
+		$this->session->setAgencyPendingActions('[{"name":"upload_file"}]');
+		$this->session->setAgencyConversationToken('conv-token');
+		$this->session->setAgencyConfirmationCommentId(self::COMMENT_ID);
+		$this->session->setAgencyConfirmationRoomToken(null);
+
+		$this->sessionMapper->expects($this->atLeast(1))->method('update');
+
+		$this->assertTrue($this->service->releaseUnanswerablePendingActions($this->session));
+		$this->assertNull($this->session->getAgencyPendingActions());
+		$this->assertNull($this->session->getAgencyConversationToken());
+		$this->assertNull($this->session->getAgencyConfirmationCommentId());
+	}
+
+	/**
+	 * Pending actions whose confirmation could not be checked (Talk lookup
+	 * unavailable in this test environment) are kept: a temporary lookup
+	 * failure is not a deletion.
+	 */
+	public function testReleaseUnanswerablePendingActionsKeepsAnUncheckableConfirmation(): void {
+		$this->session->setAgencyPendingActions('[{"name":"upload_file"}]');
+		$this->session->setAgencyConversationToken('conv-token');
+		$this->session->setAgencyConfirmationCommentId(self::COMMENT_ID);
+		$this->session->setAgencyConfirmationRoomToken(self::ROOM_TOKEN);
+
+		$this->assertFalse($this->service->releaseUnanswerablePendingActions($this->session));
+		$this->assertSame('[{"name":"upload_file"}]', $this->session->getAgencyPendingActions());
+		$this->assertSame(self::COMMENT_ID, $this->session->getAgencyConfirmationCommentId());
+	}
+
+	/**
 	 * Only the human user the team agent session is dedicated to may stop it:
 	 * other members of a group room must not be able to cancel a generation.
 	 */
