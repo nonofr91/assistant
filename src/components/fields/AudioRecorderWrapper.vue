@@ -82,6 +82,7 @@ export default {
 
 	emits: [
 		'new-recording',
+		'recording-ended',
 		'update:is-recording',
 	],
 
@@ -213,6 +214,7 @@ export default {
 				this.$emit('update:is-recording', false)
 			}
 			this.resetComponentData()
+			this.$emit('recording-ended')
 		},
 
 		/**
