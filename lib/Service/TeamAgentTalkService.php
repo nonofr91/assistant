@@ -1906,10 +1906,6 @@ class TeamAgentTalkService {
 			// is stale and must not trigger a confirmation follow-up
 			return;
 		}
-		// the confirmation is being processed: it is not pending anymore
-		$session->setAgencyConfirmationRoomToken(null);
-		$session->setAgencyConfirmationCommentId(null);
-
 		// remove the team agent's own thumbs so only the one of the user remains,
 		// then mark the confirmation as being processed
 		$this->deleteReaction($room, $session->getUserId(), $messageId, self::REACTION_APPROVE);
@@ -1917,7 +1913,9 @@ class TeamAgentTalkService {
 		$this->markTalkMessageRead($room, $session->getUserId(), $messageId);
 		// remember the seen message to post the failure notice if the
 		// generation fails, and to find the mention to reply to with the
-		// pointer message
+		// pointer message. The confirmation reference is left in place until
+		// the follow-up exists so a scheduled run never sees pending actions
+		// with neither an answerable confirmation nor a generation in flight.
 		$session->setTeamAgentSeenRoomToken($room->getToken());
 		$session->setTeamAgentSeenCommentId($messageId);
 		try {
@@ -1933,6 +1931,15 @@ class TeamAgentTalkService {
 		} catch (InternalException|NotFoundException|BadRequestException|UnauthorizedException $e) {
 			$this->logger->error('Failed to schedule the confirmation follow-up after a Talk reaction', ['exception' => $e]);
 			$this->handleGenerationFailure($session);
+		}
+		// the confirmation is being processed: it is not pending anymore. The
+		// clear only applies while the session still points at the answered
+		// message — the follow-up may already have posted a different
+		// pending confirmation.
+		try {
+			$this->sessionMapper->clearPendingConfirmation((int)$session->getId(), $room->getToken(), $messageId);
+		} catch (Exception $e) {
+			$this->logger->error('Failed to store the processed confirmation of the team agent session', ['exception' => $e]);
 		}
 	}
 

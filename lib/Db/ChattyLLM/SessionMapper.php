@@ -385,6 +385,30 @@ class SessionMapper extends QBMapper {
 	}
 
 	/**
+	 * Clear the pending Talk confirmation of the session, but only when the
+	 * stored reference still points at the given message: a follow-up
+	 * generation may already have posted a different confirmation by the
+	 * time the processed one is cleared.
+	 *
+	 * @param int $sessionId
+	 * @param string $roomToken
+	 * @param int $commentId
+	 * @return int the number of affected rows
+	 * @throws \OCP\DB\Exception
+	 */
+	public function clearPendingConfirmation(int $sessionId, string $roomToken, int $commentId): int {
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('agency_confirmation_room_token', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_STR))
+			->set('agency_confirmation_comment_id', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('id', $qb->createPositionalParameter($sessionId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('agency_confirmation_room_token', $qb->createPositionalParameter($roomToken, IQueryBuilder::PARAM_STR)))
+			->andWhere($qb->expr()->eq('agency_confirmation_comment_id', $qb->createPositionalParameter($commentId, IQueryBuilder::PARAM_INT)));
+
+		return $qb->executeStatement();
+	}
+
+	/**
 	 * @param string $userId
 	 * @param list<int> $sessionIds
 	 * @return list<Session>
