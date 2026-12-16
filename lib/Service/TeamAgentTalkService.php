@@ -1792,6 +1792,31 @@ class TeamAgentTalkService {
 			$this->deleteGenerationExplanation($session);
 		}
 		$this->forgetSeenMessage($session);
+		$this->releaseUnanswerablePendingActions($session);
+	}
+
+	/**
+	 * Release the pending actions of a confirmation follow-up that will never
+	 * answer them, because it was stopped or it failed: their confirmation
+	 * was already retired when the follow-up was scheduled, so they can never
+	 * be answered anymore. Left in place they would make every later run of
+	 * an assignment skip as if a confirmation were still waiting.
+	 *
+	 * Pending actions whose confirmation is still pending are kept: the
+	 * user can still answer it.
+	 */
+	private function releaseUnanswerablePendingActions(Session $session): void {
+		if ($session->getAgencyPendingActions() === null
+			|| $session->getAgencyConfirmationCommentId() !== null) {
+			return;
+		}
+		$session->setAgencyPendingActions(null);
+		$session->setAgencyConversationToken(null);
+		try {
+			$this->sessionMapper->update($session);
+		} catch (Exception $e) {
+			$this->logger->error('Failed to release the pending actions of an unanswered confirmation follow-up', ['exception' => $e]);
+		}
 	}
 
 	/**
@@ -2011,12 +2036,14 @@ class TeamAgentTalkService {
 
 	/**
 	 * The generation failed and no answer will be posted: a failure notice
-	 * is posted where the answer would have been posted and the seen message
-	 * is forgotten.
+	 * is posted where the answer would have been posted, the seen message
+	 * is forgotten and the pending actions of a confirmation whose follow-up
+	 * just failed are released.
 	 */
 	private function handleGenerationFailure(Session $session): void {
 		$this->postGenerationFailureNotice($session);
 		$this->forgetSeenMessage($session);
+		$this->releaseUnanswerablePendingActions($session);
 	}
 
 	/**

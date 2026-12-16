@@ -191,6 +191,49 @@ class TeamAgentTalkServiceTest extends TestCase {
 	}
 
 	/**
+	 * Stopping the follow-up of an already answered confirmation releases its
+	 * pending actions and its conversation token: the confirmation was retired
+	 * when the follow-up was scheduled, so the actions can never be answered
+	 * anymore. Left in place, they would make the next scheduled run of an
+	 * assignment skip as if a confirmation were still waiting.
+	 */
+	public function testStopReactionReleasesPendingActionsOfARetiredConfirmation(): void {
+		$this->session->setAgencyPendingActions('[{"name":"upload_file"}]');
+		$this->session->setAgencyConversationToken('conv-token');
+		// the confirmation was already answered: its tracking is cleared
+		$this->session->setAgencyConfirmationRoomToken(null);
+		$this->session->setAgencyConfirmationCommentId(null);
+
+		$this->chatService->method('cancelPendingGenerationTasks')->willReturn(1);
+		$this->sessionMapper->expects($this->atLeast(1))->method('update');
+
+		$this->service->handleStopReaction(self::HUMAN_USER_ID, $this->getRoom(), $this->getComment());
+
+		$this->assertNull($this->session->getAgencyPendingActions());
+		$this->assertNull($this->session->getAgencyConversationToken());
+	}
+
+	/**
+	 * When the confirmation is still pending (not answered yet), stopping a
+	 * generation keeps its pending actions: the user can still answer it, so
+	 * the confirmation is not unanswerable.
+	 */
+	public function testStopReactionKeepsActionsOfAPendingConfirmation(): void {
+		$this->session->setAgencyPendingActions('[{"name":"upload_file"}]');
+		$this->session->setAgencyConversationToken('conv-token');
+		$this->session->setAgencyConfirmationRoomToken(self::ROOM_TOKEN);
+		$this->session->setAgencyConfirmationCommentId(self::COMMENT_ID);
+
+		$this->chatService->method('cancelPendingGenerationTasks')->willReturn(1);
+		$this->sessionMapper->expects($this->atLeast(1))->method('update');
+
+		$this->service->handleStopReaction(self::HUMAN_USER_ID, $this->getRoom(), $this->getComment());
+
+		$this->assertSame('[{"name":"upload_file"}]', $this->session->getAgencyPendingActions());
+		$this->assertSame('conv-token', $this->session->getAgencyConversationToken());
+	}
+
+	/**
 	 * Only the human user the team agent session is dedicated to may stop it:
 	 * other members of a group room must not be able to cancel a generation.
 	 */
@@ -616,6 +659,45 @@ class TeamAgentTalkServiceTest extends TestCase {
 
 		$this->assertNull($this->session->getTeamAgentSeenRoomToken());
 		$this->assertNull($this->session->getTeamAgentSeenCommentId());
+	}
+
+	/**
+	 * A failed follow-up of an already answered confirmation releases its
+	 * pending actions and its conversation token, like a stopped one: the
+	 * confirmation was retired when the follow-up was scheduled, so the
+	 * actions can never be answered anymore.
+	 */
+	public function testGenerationFailureReleasesPendingActionsOfARetiredConfirmation(): void {
+		$this->session->setAgencyPendingActions('[{"name":"upload_file"}]');
+		$this->session->setAgencyConversationToken('conv-token');
+		// the confirmation was already answered: its tracking is cleared
+		$this->session->setAgencyConfirmationRoomToken(null);
+		$this->session->setAgencyConfirmationCommentId(null);
+		$this->sessionMapper->method('getUserSession')->willReturn($this->session);
+		$this->sessionMapper->expects($this->atLeast(1))->method('update');
+
+		$this->service->markGenerationFailed(self::TEAM_AGENT_USER_ID, self::SESSION_ID);
+
+		$this->assertNull($this->session->getAgencyPendingActions());
+		$this->assertNull($this->session->getAgencyConversationToken());
+	}
+
+	/**
+	 * When the confirmation is still pending (not answered yet), a failed
+	 * generation keeps its pending actions: the user can still answer it.
+	 */
+	public function testGenerationFailureKeepsActionsOfAPendingConfirmation(): void {
+		$this->session->setAgencyPendingActions('[{"name":"upload_file"}]');
+		$this->session->setAgencyConversationToken('conv-token');
+		$this->session->setAgencyConfirmationRoomToken(self::ROOM_TOKEN);
+		$this->session->setAgencyConfirmationCommentId(self::COMMENT_ID);
+		$this->sessionMapper->method('getUserSession')->willReturn($this->session);
+		$this->sessionMapper->expects($this->atLeast(1))->method('update');
+
+		$this->service->markGenerationFailed(self::TEAM_AGENT_USER_ID, self::SESSION_ID);
+
+		$this->assertSame('[{"name":"upload_file"}]', $this->session->getAgencyPendingActions());
+		$this->assertSame('conv-token', $this->session->getAgencyConversationToken());
 	}
 
 	/**
