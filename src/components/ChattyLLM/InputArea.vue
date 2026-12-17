@@ -70,7 +70,7 @@
 			</NcActions>
 			<NcRichContenteditable ref="richContenteditable"
 				:class="{ 'input-area__thinking': loading.llmGeneration }"
-				:model-value="chatContent"
+				:model-value="editorValue"
 				:auto-complete="() => {}"
 				:link-auto-complete="false"
 				:disabled="disabled"
@@ -80,7 +80,7 @@
 				:multiline="isMobile"
 				dir="auto"
 				@paste="onPaste"
-				@update:model-value="$emit('update:chatContent', $event)"
+				@update:model-value="onEditorUpdate"
 				@submit="onSubmitText" />
 			<div class="input-area__button-box">
 				<NcButton v-if="loading.llmGeneration"
@@ -139,7 +139,7 @@ import axios from '@nextcloud/axios'
 import { getFilePickerBuilder, showError } from '@nextcloud/dialogs'
 import { loadState } from '@nextcloud/initial-state'
 import { MAX_ATTACHED_FILES, MAX_TEXT_INPUT_LENGTH } from '../../constants.js'
-import { uploadInputFile } from '../../utils.js'
+import { richEditorHtmlToText, uploadInputFile } from '../../utils.js'
 
 /*
 maxlength calculation (just a rough estimate):
@@ -227,6 +227,9 @@ export default {
 			isRecording: false,
 			isUploading: false,
 			attachedFileIds: [],
+			editorRawValue: null,
+			editorTextValue: null,
+			editableMissingWarned: false,
 			audioChatAvailable: loadState('assistant', 'audio_chat_available', false),
 			multimodalChatAvailable: loadState('assistant', 'multimodal_chat_available', false),
 			picker: (callback) => getFilePickerBuilder(t('assistant', 'Choose a file'))
@@ -243,6 +246,17 @@ export default {
 	},
 
 	computed: {
+		editorValue() {
+			if (this.editorTextValue !== null && (this.chatContent ?? '').trim() === this.editorTextValue.trim()) {
+				return this.editorRawValue
+			}
+			// NcRichContenteditable un-escapes &amp; when rendering, so a literal "&lt;" would show as "<"
+			// FIXME upstream: https://github.com/nextcloud-libraries/nextcloud-vue/issues/4492
+			// Remove together with richEditorHtmlToText once fixed, or every "&" would show as "&amp;"
+			// The editor's maxlength counts this escaped string; the limit that applies
+			// (chatContentTooLong) counts the decoded value
+			return (this.chatContent ?? '').replace(/&/g, '&amp;')
+		},
 		disabled() {
 			return this.loading.llmGeneration || this.loading.olderMessages || this.loading.initialMessages || this.loading.newHumanMessage || this.loading.newSession
 		},
@@ -267,6 +281,13 @@ export default {
 	},
 
 	watch: {
+		chatContent(newValue) {
+			// The editor's own value is only echoed back while chatContent still answers its last update
+			if (this.editorTextValue !== null && (newValue ?? '').trim() !== this.editorTextValue.trim()) {
+				this.editorRawValue = null
+				this.editorTextValue = null
+			}
+		},
 		'loading.llmGeneration': function(generating) {
 			clearTimeout(this.notifyBannerTimer)
 			this.notifyBannerDue = false
@@ -297,6 +318,18 @@ export default {
 	},
 
 	methods: {
+		onEditorUpdate(rawValue) {
+			const editable = this.$refs.richContenteditable?.$refs?.contenteditable
+				?? this.$refs.richContenteditable?.$el?.querySelector?.('[contenteditable]')
+			if (!editable && !this.editableMissingWarned) {
+				this.editableMissingWarned = true
+				console.warn('[Assistant] Editable element of NcRichContenteditable not found, HTML entities in the value are not decoded')
+			}
+			const text = editable ? richEditorHtmlToText(editable.innerHTML) : rawValue
+			this.editorRawValue = rawValue
+			this.editorTextValue = text
+			this.$emit('update:chatContent', text)
+		},
 		dismissNotifyBanner() {
 			this.notifyBannerDismissed = true
 		},
