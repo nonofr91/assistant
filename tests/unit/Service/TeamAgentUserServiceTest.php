@@ -104,7 +104,9 @@ class TeamAgentUserServiceTest extends TestCase {
 	/**
 	 * When the display name cannot be stored (e.g. a backend rejecting it),
 	 * the just-created account is deleted so a retry does not fail with
-	 * "the user id already exists".
+	 * "the user id already exists". The account returned by createUser is
+	 * deleted directly: resolving it by login could delete a concurrently
+	 * provisioned account this request never created.
 	 */
 	public function testDeletesTheAccountWhenTheDisplayNameCannotBeStored(): void {
 		$this->userManager->method('userExists')->willReturn(false);
@@ -113,11 +115,24 @@ class TeamAgentUserServiceTest extends TestCase {
 		$user->expects($this->once())->method('setDisplayName')
 			->willThrowException(new \Exception('display name too long for the backend'));
 		$this->userManager->method('createUser')->willReturn($user);
-		$this->userManager->expects($this->once())
-			->method('get')
-			->with('my_agent')
-			->willReturn($user);
+		$this->userManager->expects($this->never())->method('get');
 		$user->expects($this->once())->method('delete');
+
+		$this->expectException(TeamAgentUserException::class);
+		$this->service->createTeamAgentUser('My TeamAgent', 'my_agent');
+	}
+
+	/**
+	 * When the core user manager itself rejects the creation (e.g. a
+	 * duplicate login provisioned between the availability check and the
+	 * creation call), the rollback must not delete the account the login
+	 * resolves to: it belongs to somebody else.
+	 */
+	public function testDoesNotDeleteAnAccountItDidNotCreate(): void {
+		$this->userManager->method('userExists')->willReturn(false);
+		$this->userManager->method('createUser')
+			->willThrowException(new \Exception('duplicate account'));
+		$this->userManager->expects($this->never())->method('get');
 
 		$this->expectException(TeamAgentUserException::class);
 		$this->service->createTeamAgentUser('My TeamAgent', 'my_agent');
