@@ -113,11 +113,31 @@ class TeamAgentUserServiceTest extends TestCase {
 		$user->expects($this->once())->method('setDisplayName')
 			->willThrowException(new \Exception('display name too long for the backend'));
 		$this->userManager->method('createUser')->willReturn($user);
-		$this->userManager->expects($this->once())
-			->method('get')
-			->with('my_agent')
-			->willReturn($user);
+		$this->userManager->expects($this->never())->method('get');
 		$user->expects($this->once())->method('delete');
+
+		$this->expectException(TeamAgentUserException::class);
+		$this->service->createTeamAgentUser('My TeamAgent', 'my_agent');
+	}
+
+	/**
+	 * When createUser() itself fails, the login may already resolve to an
+	 * unrelated account: the rollback must not delete anything then.
+	 */
+	public function testDoesNotDeleteAnAccountWhenUserCreationFails(): void {
+		$this->userManager->method('userExists')->willReturn(false);
+		$this->userManager->method('createUser')
+			->willThrowException(new \Exception('duplicate account'));
+		$this->userManager->expects($this->never())->method('get');
+
+		$this->expectException(TeamAgentUserException::class);
+		$this->service->createTeamAgentUser('My TeamAgent', 'my_agent');
+	}
+
+	public function testDoesNotDeleteAnAccountWhenUserCreationReturnsFalse(): void {
+		$this->userManager->method('userExists')->willReturn(false);
+		$this->userManager->method('createUser')->willReturn(false);
+		$this->userManager->expects($this->never())->method('get');
 
 		$this->expectException(TeamAgentUserException::class);
 		$this->service->createTeamAgentUser('My TeamAgent', 'my_agent');
