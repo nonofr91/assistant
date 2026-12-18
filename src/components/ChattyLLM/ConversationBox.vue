@@ -28,7 +28,7 @@
 				:show-regenerate="canRegenerate && message.role === 'assistant' && idx === (messages.length - 1) && hasHumanMessage"
 				:chat-about-loading="message.id === chatAboutMessageId"
 				:delete-loading="loading.messageDelete && message.id === deleteMessageId"
-				:regenerate-loading="loading.llmGeneration && message.id === regenerateFromId"
+				:regenerate-loading="loading.llmGeneration && (regenerateFromId === null || message.id === regenerateFromId)"
 				:new-message-loading="loading.newHumanMessage && idx === (messages.length - 1)"
 				:information-source-names="informationSourceNames"
 				:reasoning-expanded="!!expandedReasoning[message.id]"
