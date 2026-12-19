@@ -444,6 +444,7 @@ class ChatServiceTest extends TestCase {
 			'deleteSessionMessage' => fn () => $this->service->deleteSessionMessage(self::TEST_USER, $sessionId, $messageId),
 			'getSessionMessage' => fn () => $this->service->getSessionMessage(self::TEST_USER, $sessionId, $messageId),
 			'getSessionMessages' => fn () => $this->service->getSessionMessages(self::TEST_USER, $sessionId),
+			'hasPendingGenerationTask' => fn () => $this->service->hasPendingGenerationTask(self::TEST_USER, $sessionId),
 			'regenerateMessage' => fn () => $this->service->regenerateMessage(self::TEST_USER, $sessionId, $messageId),
 			'scheduleAssignmentMessageGeneration' => fn () => $this->service->scheduleAssignmentMessageGeneration(self::TEST_USER, $sessionId),
 			'scheduleMessageGeneration' => fn () => $this->service->scheduleMessageGeneration(self::TEST_USER, $sessionId),
