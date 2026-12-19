@@ -1792,6 +1792,71 @@ class TeamAgentTalkService {
 			$this->deleteGenerationExplanation($session);
 		}
 		$this->forgetSeenMessage($session);
+		$this->releaseUnanswerablePendingActions($session);
+	}
+
+	/**
+	 * Release pending actions that can never be answered, because their
+	 * confirmation is no longer pending: either it was already retired when
+	 * its follow-up was scheduled, or the tracked confirmation message was
+	 * deleted in Talk. Left in place, they would make every later run of an
+	 * assignment skip as if a confirmation were still waiting.
+	 *
+	 * Pending actions whose confirmation is still pending are kept: the
+	 * user can still answer it. A confirmation whose message cannot be
+	 * checked is treated as pending too — a temporary lookup failure is
+	 * not a deletion.
+	 *
+	 * @return bool true when the pending actions were released
+	 */
+	public function releaseUnanswerablePendingActions(Session $session): bool {
+		if ($session->getAgencyPendingActions() === null) {
+			return false;
+		}
+		$commentId = $session->getAgencyConfirmationCommentId();
+		if ($commentId !== null) {
+			if ($this->confirmationMessageExists($session->getAgencyConfirmationRoomToken(), $commentId)) {
+				return false;
+			}
+			// the confirmation message is gone: it can never be answered
+			$session->setAgencyConfirmationCommentId(null);
+			$session->setAgencyConfirmationRoomToken(null);
+		}
+		$session->setAgencyPendingActions(null);
+		$session->setAgencyConversationToken(null);
+		try {
+			$this->sessionMapper->update($session);
+		} catch (Exception $e) {
+			$this->logger->error('Failed to release the pending actions of an unanswered confirmation follow-up', ['exception' => $e]);
+		}
+		return true;
+	}
+
+	/**
+	 * Whether the tracked confirmation message still exists in Talk and can
+	 * still be answered: false when the room or the message is definitively
+	 * gone, true when it exists or when the lookup failed — a temporary
+	 * failure is not a deletion.
+	 */
+	private function confirmationMessageExists(?string $roomToken, int $commentId): bool {
+		if ($roomToken === null) {
+			return false;
+		}
+		try {
+			$this->getRoomByToken($roomToken);
+		} catch (\OCA\Talk\Exceptions\RoomNotFoundException) {
+			return false;
+		} catch (\Throwable) {
+			return true;
+		}
+		try {
+			/** @var \OCA\Talk\Chat\CommentsManager $commentsManager */
+			$commentsManager = Server::get(\OCA\Talk\Chat\CommentsManager::class);
+			$comment = $commentsManager->getCommentsById([(string)$commentId])[(string)$commentId] ?? null;
+		} catch (\Throwable) {
+			return true;
+		}
+		return $comment !== null;
 	}
 
 	/**
@@ -1841,10 +1906,6 @@ class TeamAgentTalkService {
 			// is stale and must not trigger a confirmation follow-up
 			return;
 		}
-		// the confirmation is being processed: it is not pending anymore
-		$session->setAgencyConfirmationRoomToken(null);
-		$session->setAgencyConfirmationCommentId(null);
-
 		// remove the team agent's own thumbs so only the one of the user remains,
 		// then mark the confirmation as being processed
 		$this->deleteReaction($room, $session->getUserId(), $messageId, self::REACTION_APPROVE);
@@ -1852,7 +1913,9 @@ class TeamAgentTalkService {
 		$this->markTalkMessageRead($room, $session->getUserId(), $messageId);
 		// remember the seen message to post the failure notice if the
 		// generation fails, and to find the mention to reply to with the
-		// pointer message
+		// pointer message. The confirmation reference is left in place until
+		// the follow-up exists so a scheduled run never sees pending actions
+		// with neither an answerable confirmation nor a generation in flight.
 		$session->setTeamAgentSeenRoomToken($room->getToken());
 		$session->setTeamAgentSeenCommentId($messageId);
 		try {
@@ -1868,6 +1931,15 @@ class TeamAgentTalkService {
 		} catch (InternalException|NotFoundException|BadRequestException|UnauthorizedException $e) {
 			$this->logger->error('Failed to schedule the confirmation follow-up after a Talk reaction', ['exception' => $e]);
 			$this->handleGenerationFailure($session);
+		}
+		// the confirmation is being processed: it is not pending anymore. The
+		// clear only applies while the session still points at the answered
+		// message — the follow-up may already have posted a different
+		// pending confirmation.
+		try {
+			$this->sessionMapper->clearPendingConfirmation((int)$session->getId(), $room->getToken(), $messageId);
+		} catch (Exception $e) {
+			$this->logger->error('Failed to store the processed confirmation of the team agent session', ['exception' => $e]);
 		}
 	}
 
@@ -2011,12 +2083,14 @@ class TeamAgentTalkService {
 
 	/**
 	 * The generation failed and no answer will be posted: a failure notice
-	 * is posted where the answer would have been posted and the seen message
-	 * is forgotten.
+	 * is posted where the answer would have been posted, the seen message
+	 * is forgotten and the pending actions of a confirmation whose follow-up
+	 * just failed are released.
 	 */
 	private function handleGenerationFailure(Session $session): void {
 		$this->postGenerationFailureNotice($session);
 		$this->forgetSeenMessage($session);
+		$this->releaseUnanswerablePendingActions($session);
 	}
 
 	/**

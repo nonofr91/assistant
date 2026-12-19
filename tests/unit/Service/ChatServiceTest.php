@@ -24,6 +24,7 @@ use OCP\IDateTimeZone;
 use OCP\IUserManager;
 use OCP\Server;
 use OCP\TaskProcessing\Task;
+use PHPUnit\Framework\Attributes\Group;
 use Test\TestCase;
 
 /**
@@ -32,9 +33,8 @@ use Test\TestCase;
  *
  * Runs against a real Nextcloud test server with a real database.
  * Creates dedicated test users and cleans up all chat data in tearDown.
- *
- * @group DB
  */
+#[Group('DB')]
 class ChatServiceTest extends TestCase {
 
 	private const TEST_USER = 'chat_service_test_user';
@@ -444,6 +444,7 @@ class ChatServiceTest extends TestCase {
 			'deleteSessionMessage' => fn () => $this->service->deleteSessionMessage(self::TEST_USER, $sessionId, $messageId),
 			'getSessionMessage' => fn () => $this->service->getSessionMessage(self::TEST_USER, $sessionId, $messageId),
 			'getSessionMessages' => fn () => $this->service->getSessionMessages(self::TEST_USER, $sessionId),
+			'hasPendingGenerationTask' => fn () => $this->service->hasPendingGenerationTask(self::TEST_USER, $sessionId),
 			'regenerateMessage' => fn () => $this->service->regenerateMessage(self::TEST_USER, $sessionId, $messageId),
 			'scheduleAssignmentMessageGeneration' => fn () => $this->service->scheduleAssignmentMessageGeneration(self::TEST_USER, $sessionId),
 			'scheduleMessageGeneration' => fn () => $this->service->scheduleMessageGeneration(self::TEST_USER, $sessionId),
@@ -469,7 +470,7 @@ class ChatServiceTest extends TestCase {
 				$result = $call();
 				// cancelPendingGenerationTasks returns the number of cancelled tasks,
 				// a non-zero count would mean it cancelled another user's tasks
-				$this->assertTrue($result === null || (is_int($result) && $result === 0), $name . ' returned data of another user');
+				$this->assertTrue($result === null || (is_int($result) && $result === 0) || (is_bool($result) && $result === false), $name . ' returned data of another user');
 			} catch (NotFoundException) {
 				// refused
 			}

@@ -32,6 +32,7 @@ use OCP\TaskProcessing\Exception\NotFoundException as TaskNotFoundException;
 use OCP\TaskProcessing\IManager as ITaskProcessingManager;
 use OCP\TaskProcessing\Task;
 use OCP\TaskProcessing\TaskTypes\ContextAgentInteraction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use Psr\Log\LoggerInterface;
 use Test\TestCase;
@@ -108,9 +109,7 @@ class AssignmentsServiceTest extends TestCase {
 		];
 	}
 
-	/**
-	 * @dataProvider dataInvalidTitle
-	 */
+	#[DataProvider('dataInvalidTitle')]
 	public function testCreateRejectsInvalidTitle(string $title, string $error): void {
 		$this->assignmentMapper->expects(self::never())->method('insert');
 		$this->chatService->expects(self::never())->method('createChatSession');
@@ -452,6 +451,112 @@ class AssignmentsServiceTest extends TestCase {
 		$this->assignmentMapper->expects($this->never())->method('find');
 
 		$this->service->storeScheduledTaskThread($session, [9]);
+	}
+
+	/**
+	 * Pending actions whose confirmation can still be answered block the run:
+	 * the user may still approve or reject them, so the assignment waits.
+	 */
+	public function testScheduledRunIsSkippedWhileActionsAreStillAnswerable(): void {
+		$session = $this->makeSession();
+		$session->setAgencyPendingActions('[{"name":"upload_file"}]');
+		$this->sessionMapper->method('getUserSessionForAssignment')
+			->with(self::TEAM_AGENT_USER_ID, 9)
+			->willReturn($session);
+		$this->assignmentMapper->method('find')
+			->with(self::TEAM_AGENT_USER_ID, 9)
+			->willReturn($this->assignmentWithRequester(9));
+		$this->chatService->method('hasPendingGenerationTask')->willReturn(false);
+		$this->teamAgentTalkService->method('releaseUnanswerablePendingActions')
+			->with($session)
+			->willReturn(false);
+
+		$this->assignmentMapper->expects(self::never())->method('update');
+		$this->teamAgentTalkService->expects(self::never())->method('postAssignmentRunMarker');
+		$this->chatService->expects(self::never())->method('createMessage');
+		$this->chatService->expects(self::never())->method('scheduleAssignmentMessageGeneration');
+
+		$this->service->scheduleAssignmentRun(self::TEAM_AGENT_USER_ID, 9);
+	}
+
+	/**
+	 * Pending actions of a personal assignment (no Talk requester) stay
+	 * answerable through the web UI: they must not be released just because
+	 * they carry no Talk confirmation comment.
+	 */
+	public function testScheduledRunKeepsPendingActionsOfAPersonalAssignment(): void {
+		$session = $this->makeSession();
+		$session->setAgencyPendingActions('[{"name":"upload_file"}]');
+		$this->sessionMapper->method('getUserSessionForAssignment')
+			->with(self::TEAM_AGENT_USER_ID, 9)
+			->willReturn($session);
+		$this->assignmentMapper->method('find')
+			->with(self::TEAM_AGENT_USER_ID, 9)
+			->willReturn($this->makeAssignment(9));
+
+		$this->teamAgentTalkService->expects(self::never())->method('releaseUnanswerablePendingActions');
+		$this->assignmentMapper->expects(self::never())->method('update');
+		$this->chatService->expects(self::never())->method('createMessage');
+		$this->chatService->expects(self::never())->method('scheduleAssignmentMessageGeneration');
+
+		$this->service->scheduleAssignmentRun(self::TEAM_AGENT_USER_ID, 9);
+	}
+
+	/**
+	 * While an approved confirmation follow-up is still scheduled or running,
+	 * its pending actions look identical to abandoned ones: the run defers
+	 * instead of releasing them, so the occurrence stays due and retries
+	 * after the follow-up completes.
+	 */
+	public function testScheduledRunIsSkippedWhileFollowUpGenerationIsActive(): void {
+		$session = $this->makeSession();
+		$session->setAgencyPendingActions('[{"name":"upload_file"}]');
+		$this->sessionMapper->method('getUserSessionForAssignment')
+			->with(self::TEAM_AGENT_USER_ID, 9)
+			->willReturn($session);
+		$this->assignmentMapper->method('find')
+			->with(self::TEAM_AGENT_USER_ID, 9)
+			->willReturn($this->assignmentWithRequester(9));
+		$this->chatService->method('hasPendingGenerationTask')->willReturn(true);
+
+		$this->teamAgentTalkService->expects(self::never())->method('releaseUnanswerablePendingActions');
+		$this->assignmentMapper->expects(self::never())->method('update');
+		$this->teamAgentTalkService->expects(self::never())->method('postAssignmentRunMarker');
+		$this->chatService->expects(self::never())->method('createMessage');
+		$this->chatService->expects(self::never())->method('scheduleAssignmentMessageGeneration');
+
+		$this->service->scheduleAssignmentRun(self::TEAM_AGENT_USER_ID, 9);
+	}
+
+	/**
+	 * Pending actions that can never be answered anymore (their confirmation
+	 * was retired, or its Talk message was deleted) are released and the run
+	 * proceeds, instead of skipping forever. This also unstucks sessions that
+	 * were left in that state before the release existed.
+	 */
+	public function testScheduledRunProceedsAfterReleasingUnanswerableActions(): void {
+		$session = $this->makeSession();
+		$session->setAgencyPendingActions('[{"name":"upload_file"}]');
+		$this->sessionMapper->method('getUserSessionForAssignment')
+			->with(self::TEAM_AGENT_USER_ID, 9)
+			->willReturn($session);
+		$this->teamAgentTalkService->method('releaseUnanswerablePendingActions')
+			->with($session)
+			->willReturn(true);
+		$assignment = $this->assignmentWithRequester(9);
+		$this->assignmentMapper->method('find')
+			->with(self::TEAM_AGENT_USER_ID, 9)
+			->willReturn($assignment);
+		$this->teamAgentsService->method('canRequesterAccessTeamAgent')
+			->with($session, self::REQUESTER_USER_ID)
+			->willReturn(true);
+		$this->chatService->method('hasPendingGenerationTask')->willReturn(false);
+
+		$this->teamAgentTalkService->expects(self::once())->method('postAssignmentRunMarker');
+		$this->chatService->expects(self::once())->method('createMessage');
+		$this->chatService->expects(self::once())->method('scheduleAssignmentMessageGeneration');
+
+		$this->service->scheduleAssignmentRun(self::TEAM_AGENT_USER_ID, 9);
 	}
 
 	/**
