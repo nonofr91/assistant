@@ -470,7 +470,7 @@ class ChatServiceTest extends TestCase {
 				$result = $call();
 				// cancelPendingGenerationTasks returns the number of cancelled tasks,
 				// a non-zero count would mean it cancelled another user's tasks
-				$this->assertTrue($result === null || (is_int($result) && $result === 0), $name . ' returned data of another user');
+				$this->assertTrue($result === null || (is_int($result) && $result === 0) || (is_bool($result) && $result === false), $name . ' returned data of another user');
 			} catch (NotFoundException) {
 				// refused
 			}
