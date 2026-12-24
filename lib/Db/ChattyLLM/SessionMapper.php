@@ -399,11 +399,47 @@ class SessionMapper extends QBMapper {
 	public function clearPendingConfirmation(int $sessionId, string $roomToken, int $commentId): int {
 		$qb = $this->db->getQueryBuilder();
 		$qb->update($this->getTableName())
-			->set('agency_confirmation_room_token', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_STR))
-			->set('agency_confirmation_comment_id', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_INT))
+			->set('agency_confirmation_room_token', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_NULL))
+			->set('agency_confirmation_comment_id', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_NULL))
 			->where($qb->expr()->eq('id', $qb->createPositionalParameter($sessionId, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('agency_confirmation_room_token', $qb->createPositionalParameter($roomToken, IQueryBuilder::PARAM_STR)))
 			->andWhere($qb->expr()->eq('agency_confirmation_comment_id', $qb->createPositionalParameter($commentId, IQueryBuilder::PARAM_INT)));
+
+		return $qb->executeStatement();
+	}
+
+	/**
+	 * Release the pending actions of a session, but only when its tracked
+	 * confirmation fields still hold the given values: a confirmation posted
+	 * in between stays untouched instead of being overwritten with stale
+	 * data. The tracked confirmation fields are cleared too — either the
+	 * message is gone or there was none left.
+	 *
+	 * @param int $sessionId
+	 * @param string|null $roomToken
+	 * @param int|null $commentId
+	 * @return int the number of affected rows
+	 * @throws \OCP\DB\Exception
+	 */
+	public function releasePendingActions(int $sessionId, ?string $roomToken, ?int $commentId): int {
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('agency_pending_actions', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_NULL))
+			->set('agency_conversation_token', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_NULL))
+			->set('agency_confirmation_room_token', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_NULL))
+			->set('agency_confirmation_comment_id', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_NULL))
+			->where($qb->expr()->eq('id', $qb->createPositionalParameter($sessionId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->isNotNull('agency_pending_actions'));
+		if ($roomToken === null) {
+			$qb->andWhere($qb->expr()->isNull('agency_confirmation_room_token'));
+		} else {
+			$qb->andWhere($qb->expr()->eq('agency_confirmation_room_token', $qb->createPositionalParameter($roomToken, IQueryBuilder::PARAM_STR)));
+		}
+		if ($commentId === null) {
+			$qb->andWhere($qb->expr()->isNull('agency_confirmation_comment_id'));
+		} else {
+			$qb->andWhere($qb->expr()->eq('agency_confirmation_comment_id', $qb->createPositionalParameter($commentId, IQueryBuilder::PARAM_INT)));
+		}
 
 		return $qb->executeStatement();
 	}

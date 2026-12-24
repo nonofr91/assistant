@@ -225,7 +225,18 @@ class AssignmentsService {
 			} catch (MultipleObjectsReturnedException $e) {
 				throw new InternalException(previous: $e);
 			}
-			$assignment = $this->assignmentMapper->find($userId, $assignmentId);
+			try {
+				$assignment = $this->assignmentMapper->find($userId, $assignmentId);
+			} catch (DoesNotExistException $e) {
+				if ($session->getAgencyPendingActions() !== null) {
+					// the assignment is gone while the session still tracks
+					// pending actions: skip quietly, the pending check below
+					// would have done before the lookup ran first
+					$this->logger->debug('Skipping assignment run: assignment ' . $assignmentId . ' is gone while its session still has pending actions');
+					return;
+				}
+				throw $e;
+			}
 			if ($session->getAgencyPendingActions() !== null) {
 				// Only Talk-ordered assignments release pending actions here: a personal
 				// task keeps them answerable through the web UI, and an active

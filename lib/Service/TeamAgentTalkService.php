@@ -1814,22 +1814,29 @@ class TeamAgentTalkService {
 			return false;
 		}
 		$commentId = $session->getAgencyConfirmationCommentId();
-		if ($commentId !== null) {
-			if ($this->confirmationMessageExists($session->getAgencyConfirmationRoomToken(), $commentId)) {
-				return false;
-			}
-			// the confirmation message is gone: it can never be answered
-			$session->setAgencyConfirmationCommentId(null);
-			$session->setAgencyConfirmationRoomToken(null);
+		$roomToken = $session->getAgencyConfirmationRoomToken();
+		if ($commentId !== null
+			&& $this->confirmationMessageExists($roomToken, $commentId)) {
+			return false;
 		}
-		$session->setAgencyPendingActions(null);
-		$session->setAgencyConversationToken(null);
+		// the confirmation message is gone (or there is none): it can never be
+		// answered. The conditional update only commits when the tracked
+		// confirmation still matches what was loaded — a confirmation posted
+		// in between stays untouched, and the run keeps skipping.
 		try {
-			$this->sessionMapper->update($session);
+			$released = $this->sessionMapper->releasePendingActions(
+				(int)$session->getId(), $roomToken, $commentId) > 0;
 		} catch (Exception $e) {
 			$this->logger->error('Failed to release the pending actions of an unanswered confirmation follow-up', ['exception' => $e]);
+			return false;
 		}
-		return true;
+		if ($released) {
+			$session->setAgencyConfirmationCommentId(null);
+			$session->setAgencyConfirmationRoomToken(null);
+			$session->setAgencyPendingActions(null);
+			$session->setAgencyConversationToken(null);
+		}
+		return $released;
 	}
 
 	/**
@@ -1843,7 +1850,7 @@ class TeamAgentTalkService {
 			return false;
 		}
 		try {
-			$this->getRoomByToken($roomToken);
+			$room = $this->getRoomByToken($roomToken);
 		} catch (\OCA\Talk\Exceptions\RoomNotFoundException) {
 			return false;
 		} catch (\Throwable) {
@@ -1856,7 +1863,13 @@ class TeamAgentTalkService {
 		} catch (\Throwable) {
 			return true;
 		}
-		return $comment !== null;
+		// Talk keeps deleted messages as tombstones (verb 'comment_deleted'),
+		// which getCommentsById still returns: only a live 'comment' message
+		// of this very room can still be answered
+		return $comment !== null
+			&& $comment->getVerb() === \OCA\Talk\Chat\ChatManager::VERB_MESSAGE
+			&& $comment->getObjectType() === 'chat'
+			&& $comment->getObjectId() === (string)$room->getId();
 	}
 
 	/**
@@ -1904,6 +1917,12 @@ class TeamAgentTalkService {
 			// the reacted message is not the pending confirmation of the
 			// session: it was superseded or implicitly answered, the reaction
 			// is stale and must not trigger a confirmation follow-up
+			return;
+		}
+		if ($session->getTeamAgentSeenCommentId() === $messageId
+			&& $session->getTeamAgentSeenRoomToken() === $room->getToken()) {
+			// a concurrent reaction on the same confirmation already started
+			// the follow-up: this one must not schedule a duplicate
 			return;
 		}
 		// remove the team agent's own thumbs so only the one of the user remains,
