@@ -390,19 +390,23 @@ export default {
 				const upload = await axios.post(generateOcsUrl('/apps/assistant/api/v1/input-file'), formData)
 				const fileId = upload.data.ocs.data.fileId
 				const schedule = await axios.post(
-					generateOcsUrl('/apps/assistant/api/v1/file-action/{fileId}/core:audio2text', { fileId }),
+					generateOcsUrl('/apps/assistant/api/v1/file-action/{fileId}/core:audio2text?customIdPrefix=chat-dictation', { fileId }),
 				)
 				const transcript = await this.pollTranscriptionTask(schedule.data.ocs.data.taskId)
 				const text = (transcript ?? '').trim()
 				if (text) {
 					this.$emit('update:chatContent', this.chatContent ? this.chatContent + ' ' + text : text)
 				}
-				this.focus()
+				if (!this.isDestroyed) {
+					this.focus()
+				}
 			} catch (error) {
-				showError(
-					t('assistant', 'Could not transcribe the recorded audio')
-					+ '. ' + t('assistant', 'Please try again and inform the server administrators if this issue persists.'),
-				)
+				if (!this.isDestroyed) {
+					showError(
+						t('assistant', 'Could not transcribe the recorded audio')
+						+ '. ' + t('assistant', 'Please try again and inform the server administrators if this issue persists.'),
+					)
+				}
 				console.error(error)
 			} finally {
 				this.isTranscribing = false

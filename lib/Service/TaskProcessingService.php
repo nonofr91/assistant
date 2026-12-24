@@ -105,13 +105,17 @@ class TaskProcessingService {
 	 * @param string $userId
 	 * @param int $fileId
 	 * @param string $taskTypeId
+	 * @param string|null $customIdPrefix Custom task id prefix: callers whose task is not a file action must pass their own — only the 'file-action' prefix triggers the result file and notification of the file action listeners
 	 * @return int The scheduled task ID
 	 * @throws Exception
 	 * @throws NotFoundException
 	 */
-	public function runFileAction(string $userId, int $fileId, string $taskTypeId): int {
+	public function runFileAction(string $userId, int $fileId, string $taskTypeId, ?string $customIdPrefix = null): int {
 		if (!$this->isFileActionTaskTypeSupported($taskTypeId)) {
 			throw new Exception('Invalid task type for file action');
+		}
+		if ($customIdPrefix !== null && preg_match('/^[a-z0-9-]+$/', $customIdPrefix) !== 1) {
+			throw new Exception('Invalid custom id prefix');
 		}
 		try {
 			$input = ($taskTypeId === AudioToText::ID) || (class_exists('OCP\\TaskProcessing\\TaskTypes\\AudioToTextSubtitles') && $taskTypeId === \OCP\TaskProcessing\TaskTypes\AudioToTextSubtitles::ID)
@@ -126,7 +130,7 @@ class TaskProcessingService {
 			$input,
 			Application::APP_ID,
 			$userId,
-			'file-action:' . $fileId,
+			($customIdPrefix ?? 'file-action') . ':' . $fileId,
 		);
 		try {
 			$this->taskProcessingManager->scheduleTask($task);

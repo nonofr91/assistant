@@ -468,15 +468,16 @@ class AssistantApiController extends OCSController {
 	 *
 	 * @param int $fileId The input file ID
 	 * @param string $taskTypeId The task type of the operation to perform
+	 * @param string|null $customIdPrefix Task custom id prefix for callers that poll the task themselves and do not want the file action post-processing ([a-z0-9-], defaults to 'file-action')
 	 * @return DataResponse<Http::STATUS_OK, array{version: float, tooltip: string, taskId: int}, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, array{error: string}, array{}>
 	 *
 	 * 200: The task has been scheduled successfully
 	 * 400: There was an issue while scheduling the task
 	 */
 	#[NoAdminRequired]
-	public function runFileAction(int $fileId, string $taskTypeId): DataResponse {
+	public function runFileAction(int $fileId, string $taskTypeId, ?string $customIdPrefix = null): DataResponse {
 		try {
-			$taskId = $this->taskProcessingService->runFileAction($this->userId, $fileId, $taskTypeId);
+			$taskId = $this->taskProcessingService->runFileAction($this->userId, $fileId, $taskTypeId, $customIdPrefix);
 			$message = $this->l10n->t('Assistant task submitted');
 			if ($taskTypeId === AudioToText::ID) {
 				$message = $this->l10n->t('Transcription task submitted');

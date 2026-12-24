@@ -129,6 +129,11 @@ export default {
 
 	methods: {
 		async start() {
+			// A stopped MediaRecorder still runs its onstop callback before
+			// being reset — ignore clicks while it finalizes
+			if (this.mediaRecorder !== null) {
+				return
+			}
 			if (!OCA.Assistant.encoderRegistered) {
 				await register(await connect())
 				OCA.Assistant.encoderRegistered = true
