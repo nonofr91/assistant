@@ -154,7 +154,8 @@ import { generateOcsUrl } from '@nextcloud/router'
 import axios from '@nextcloud/axios'
 import { getFilePickerBuilder, showError } from '@nextcloud/dialogs'
 import { loadState } from '@nextcloud/initial-state'
-import { MAX_ATTACHED_FILES, MAX_TEXT_INPUT_LENGTH, TASK_STATUS_INT } from '../../constants.js'
+import { MAX_ATTACHED_FILES, MAX_TEXT_INPUT_LENGTH, TASK_STATUS_STRING } from '../../constants.js'
+import { getTask } from '../../assistant.js'
 import { uploadInputFile } from '../../utils.js'
 
 /*
@@ -245,6 +246,8 @@ export default {
 			isUploading: false,
 			isTranscribing: false,
 			dictationMode: false,
+			transcriptionPollTimer: null,
+			isDestroyed: false,
 			dictateBtnAriaText: t('assistant', 'Dictate text'),
 			attachedFileIds: [],
 			audioChatAvailable: loadState('assistant', 'audio_chat_available', false),
@@ -286,7 +289,7 @@ export default {
 				: this.notifyDisabledTitle
 		},
 		dictationAvailable() {
-			return this.sttAvailable && !this.disabled && !this.isRecording
+			return this.sttAvailable && !this.disabled && !this.isRecording && !this.dictationMode
 		},
 		recorderVisible() {
 			return !this.disabled
@@ -317,7 +320,9 @@ export default {
 	},
 
 	beforeUnmount() {
+		this.isDestroyed = true
 		clearTimeout(this.notifyBannerTimer)
+		clearTimeout(this.transcriptionPollTimer)
 	},
 
 	mounted() {
@@ -368,6 +373,8 @@ export default {
 					if (!this.isRecording) {
 						this.dictationMode = false
 					}
+				}).catch(() => {
+					this.dictationMode = false
 				})
 			})
 		},
@@ -403,21 +410,23 @@ export default {
 		},
 		pollTranscriptionTask(taskId) {
 			const poll = (resolve, reject, attempts) => {
-				axios.get(generateOcsUrl('taskprocessing/task/{taskId}', { taskId }))
+				getTask(taskId)
 					.then(response => {
 						const task = response.data?.ocs?.data?.task
 						if (!task) {
 							reject(new Error('Empty task response'))
 							return
 						}
-						if (task.status === TASK_STATUS_INT.successful) {
+						if (task.status === TASK_STATUS_STRING.successful) {
 							resolve(task.output?.output)
-						} else if (task.status === TASK_STATUS_INT.failed || task.status === TASK_STATUS_INT.cancelled) {
+						} else if (task.status === TASK_STATUS_STRING.failed || task.status === TASK_STATUS_STRING.cancelled) {
 							reject(new Error(task.userFacingErrorMessage || 'Transcription task failed'))
 						} else if (attempts >= 240) {
 							reject(new Error('Transcription task timed out'))
+						} else if (this.isDestroyed) {
+							reject(new Error('Polling cancelled'))
 						} else {
-							setTimeout(() => poll(resolve, reject, attempts + 1), 1000)
+							this.transcriptionPollTimer = setTimeout(() => poll(resolve, reject, attempts + 1), 1000)
 						}
 					})
 					.catch(reject)
@@ -425,7 +434,7 @@ export default {
 			return new Promise((resolve, reject) => poll(resolve, reject, 0))
 		},
 		onSubmitText(e) {
-			if (!this.chatContentTooLong && !this.isUploading) {
+			if (!this.chatContentTooLong && !this.isUploading && !this.isRecording) {
 				this.$emit('submit', this.attachedFileIds)
 				this.attachedFileIds = []
 			}
