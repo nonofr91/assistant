@@ -114,7 +114,7 @@ class TaskProcessingService {
 		if (!$this->isFileActionTaskTypeSupported($taskTypeId)) {
 			throw new Exception('Invalid task type for file action');
 		}
-		if ($customIdPrefix !== null && preg_match('/^[a-z0-9-]+$/', $customIdPrefix) !== 1) {
+		if ($customIdPrefix !== null && preg_match('/^[a-z0-9-]{1,64}$/', $customIdPrefix) !== 1) {
 			throw new Exception('Invalid custom id prefix');
 		}
 		try {

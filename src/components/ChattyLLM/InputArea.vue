@@ -152,7 +152,7 @@ import DocumentPreviews from './DocumentPreviews.vue'
 import isMobile from '../../mixins/isMobile.js'
 import { generateOcsUrl } from '@nextcloud/router'
 import axios from '@nextcloud/axios'
-import { getFilePickerBuilder, showError } from '@nextcloud/dialogs'
+import { getFilePickerBuilder, showError, showInfo } from '@nextcloud/dialogs'
 import { loadState } from '@nextcloud/initial-state'
 import { MAX_ATTACHED_FILES, MAX_TEXT_INPUT_LENGTH, TASK_STATUS_STRING } from '../../constants.js'
 import { getTask } from '../../assistant.js'
@@ -396,6 +396,8 @@ export default {
 				const text = (transcript ?? '').trim()
 				if (text) {
 					this.$emit('update:chatContent', this.chatContent ? this.chatContent + ' ' + text : text)
+				} else if (!this.isDestroyed) {
+					showInfo(t('assistant', 'No speech was detected in the recording'))
 				}
 				if (!this.isDestroyed) {
 					this.focus()
@@ -413,7 +415,7 @@ export default {
 			}
 		},
 		pollTranscriptionTask(taskId) {
-			const poll = (resolve, reject, attempts) => {
+			const poll = (resolve, reject, attempts, failures) => {
 				getTask(taskId)
 					.then(response => {
 						const task = response.data?.ocs?.data?.task
@@ -430,12 +432,19 @@ export default {
 						} else if (this.isDestroyed) {
 							reject(new Error('Polling cancelled'))
 						} else {
-							this.transcriptionPollTimer = setTimeout(() => poll(resolve, reject, attempts + 1), 1000)
+							this.transcriptionPollTimer = setTimeout(() => poll(resolve, reject, attempts + 1, 0), 1000)
 						}
 					})
-					.catch(reject)
+					.catch(error => {
+						// tolerate a couple of transient poll failures before giving up
+						if (this.isDestroyed || failures >= 2) {
+							reject(error)
+						} else {
+							this.transcriptionPollTimer = setTimeout(() => poll(resolve, reject, attempts + 1, failures + 1), 1000)
+						}
+					})
 			}
-			return new Promise((resolve, reject) => poll(resolve, reject, 0))
+			return new Promise((resolve, reject) => poll(resolve, reject, 0, 0))
 		},
 		onSubmitText(e) {
 			if (!this.chatContentTooLong && !this.isUploading && !this.isRecording) {
