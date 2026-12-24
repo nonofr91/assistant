@@ -1805,7 +1805,10 @@ class TeamAgentTalkService {
 	 * Pending actions whose confirmation is still pending are kept: the
 	 * user can still answer it. A confirmation whose message cannot be
 	 * checked is treated as pending too — a temporary lookup failure is
-	 * not a deletion.
+	 * not a deletion. Pending actions without a tracked confirmation are
+	 * kept while a reply turn is still being posted: the pending actions
+	 * are committed before the confirmation fields, so the confirmation
+	 * may simply not exist yet.
 	 *
 	 * @return bool true when the pending actions were released
 	 */
@@ -1817,6 +1820,12 @@ class TeamAgentTalkService {
 		$roomToken = $session->getAgencyConfirmationRoomToken();
 		if ($commentId !== null
 			&& $this->confirmationMessageExists($roomToken, $commentId)) {
+			return false;
+		}
+		if ($commentId === null && $session->getTeamAgentReplyMessageId() !== null) {
+			// a reply turn is still posting: pending actions are committed
+			// before the confirmation fields, so the tracked confirmation may
+			// simply not have been written yet — treat it as uncheckable
 			return false;
 		}
 		// the confirmation message is gone (or there is none): it can never be
@@ -1956,7 +1965,13 @@ class TeamAgentTalkService {
 		// message — the follow-up may already have posted a different
 		// pending confirmation.
 		try {
-			$this->sessionMapper->clearPendingConfirmation((int)$session->getId(), $room->getToken(), $messageId);
+			$cleared = $this->sessionMapper->clearPendingConfirmation((int)$session->getId(), $room->getToken(), $messageId);
+			if ($cleared > 0) {
+				// keep the in-memory entity in sync: a later update($session)
+				// must not write the cleared tracking back
+				$session->setAgencyConfirmationRoomToken(null);
+				$session->setAgencyConfirmationCommentId(null);
+			}
 		} catch (Exception $e) {
 			$this->logger->error('Failed to store the processed confirmation of the team agent session', ['exception' => $e]);
 		}

@@ -205,6 +205,7 @@ class TeamAgentTalkServiceTest extends TestCase {
 		$this->session->setAgencyConfirmationCommentId(null);
 
 		$this->chatService->method('cancelPendingGenerationTasks')->willReturn(1);
+		$this->sessionMapper->method('releasePendingActions')->willReturn(1);
 		$this->sessionMapper->expects($this->atLeast(1))->method('update');
 
 		$this->service->handleStopReaction(self::HUMAN_USER_ID, $this->getRoom(), $this->getComment());
@@ -243,7 +244,10 @@ class TeamAgentTalkServiceTest extends TestCase {
 		$this->session->setAgencyConfirmationCommentId(self::COMMENT_ID);
 		$this->session->setAgencyConfirmationRoomToken(null);
 
-		$this->sessionMapper->expects($this->atLeast(1))->method('update');
+		$this->sessionMapper->expects($this->once())
+			->method('releasePendingActions')
+			->with((int)$this->session->getId(), null, self::COMMENT_ID)
+			->willReturn(1);
 
 		$this->assertTrue($this->service->releaseUnanswerablePendingActions($this->session));
 		$this->assertNull($this->session->getAgencyPendingActions());
@@ -261,6 +265,8 @@ class TeamAgentTalkServiceTest extends TestCase {
 		$this->session->setAgencyConversationToken('conv-token');
 		$this->session->setAgencyConfirmationCommentId(self::COMMENT_ID);
 		$this->session->setAgencyConfirmationRoomToken(self::ROOM_TOKEN);
+
+		$this->sessionMapper->expects($this->never())->method('releasePendingActions');
 
 		$this->assertFalse($this->service->releaseUnanswerablePendingActions($this->session));
 		$this->assertSame('[{"name":"upload_file"}]', $this->session->getAgencyPendingActions());
@@ -708,6 +714,7 @@ class TeamAgentTalkServiceTest extends TestCase {
 		$this->session->setAgencyConfirmationRoomToken(null);
 		$this->session->setAgencyConfirmationCommentId(null);
 		$this->sessionMapper->method('getUserSession')->willReturn($this->session);
+		$this->sessionMapper->method('releasePendingActions')->willReturn(1);
 		$this->sessionMapper->expects($this->atLeast(1))->method('update');
 
 		$this->service->markGenerationFailed(self::TEAM_AGENT_USER_ID, self::SESSION_ID);
