@@ -1806,9 +1806,11 @@ class TeamAgentTalkService {
 	 * user can still answer it. A confirmation whose message cannot be
 	 * checked is treated as pending too — a temporary lookup failure is
 	 * not a deletion. Pending actions without a tracked confirmation are
-	 * kept while a reply turn is still being posted: the pending actions
-	 * are committed before the confirmation fields, so the confirmation
-	 * may simply not exist yet.
+	 * kept while a turn is still in flight: the pending actions are
+	 * committed before the confirmation fields, and the reply tracking is
+	 * cleared before the confirmation fields are written, so the seen
+	 * message — which spans the whole turn — is the only marker that never
+	 * shows the mid-posting signature.
 	 *
 	 * @return bool true when the pending actions were released
 	 */
@@ -1822,10 +1824,13 @@ class TeamAgentTalkService {
 			&& $this->confirmationMessageExists($roomToken, $commentId)) {
 			return false;
 		}
-		if ($commentId === null && $session->getTeamAgentReplyMessageId() !== null) {
-			// a reply turn is still posting: pending actions are committed
-			// before the confirmation fields, so the tracked confirmation may
-			// simply not have been written yet — treat it as uncheckable
+		if ($session->getTeamAgentSeenCommentId() !== null) {
+			// a turn is still in flight: pending actions are committed before
+			// the confirmation fields — and the reply tracking is cleared
+			// even earlier — so a mid-posting turn briefly reads
+			// "pending actions + no confirmation + no reply". The seen message
+			// is forgotten only when the flow ends, so it reliably says the
+			// pending actions still belong to that turn
 			return false;
 		}
 		// the confirmation message is gone (or there is none): it can never be
@@ -1934,23 +1939,33 @@ class TeamAgentTalkService {
 			// the follow-up: this one must not schedule a duplicate
 			return;
 		}
-		// remove the team agent's own thumbs so only the one of the user remains,
-		// then mark the confirmation as being processed
-		$this->deleteReaction($room, $session->getUserId(), $messageId, self::REACTION_APPROVE);
-		$this->deleteReaction($room, $session->getUserId(), $messageId, self::REACTION_REJECT);
-		$this->markTalkMessageRead($room, $session->getUserId(), $messageId);
 		// remember the seen message to post the failure notice if the
 		// generation fails, and to find the mention to reply to with the
 		// pointer message. The confirmation reference is left in place until
 		// the follow-up exists so a scheduled run never sees pending actions
 		// with neither an answerable confirmation nor a generation in flight.
-		$session->setTeamAgentSeenRoomToken($room->getToken());
-		$session->setTeamAgentSeenCommentId($messageId);
+		// The claim is a conditional update: it only commits while the session
+		// still points at this confirmation and no seen message is tracked,
+		// so two concurrent reactions cannot both schedule a follow-up even
+		// when they loaded the session before either of them wrote.
 		try {
-			$this->sessionMapper->update($session);
+			$claimed = $this->sessionMapper->claimSeenMessage((int)$session->getId(), $room->getToken(), $messageId);
 		} catch (Exception $e) {
 			$this->logger->error('Failed to store the seen confirmation of the team agent session', ['exception' => $e]);
+			return;
 		}
+		if ($claimed === 0) {
+			// a concurrent reaction claimed the follow-up, or the tracked
+			// confirmation moved since the session was loaded
+			return;
+		}
+		$session->setTeamAgentSeenRoomToken($room->getToken());
+		$session->setTeamAgentSeenCommentId($messageId);
+		// remove the team agent's own thumbs so only the one of the user remains,
+		// then mark the confirmation as being processed
+		$this->deleteReaction($room, $session->getUserId(), $messageId, self::REACTION_APPROVE);
+		$this->deleteReaction($room, $session->getUserId(), $messageId, self::REACTION_REJECT);
+		$this->markTalkMessageRead($room, $session->getUserId(), $messageId);
 		// tell the user the follow-up answer is being generated, in the place
 		// where it will be posted, unless an explanation is already displayed
 		$this->postGenerationExplanation($session);

@@ -243,6 +243,9 @@ class TeamAgentTalkServiceTest extends TestCase {
 		$this->session->setAgencyConversationToken('conv-token');
 		$this->session->setAgencyConfirmationCommentId(self::COMMENT_ID);
 		$this->session->setAgencyConfirmationRoomToken(null);
+		// no turn in flight: the seen message of the fixture is forgotten
+		$this->session->setTeamAgentSeenRoomToken(null);
+		$this->session->setTeamAgentSeenCommentId(null);
 
 		$this->sessionMapper->expects($this->once())
 			->method('releasePendingActions')
@@ -265,12 +268,42 @@ class TeamAgentTalkServiceTest extends TestCase {
 		$this->session->setAgencyConversationToken('conv-token');
 		$this->session->setAgencyConfirmationCommentId(self::COMMENT_ID);
 		$this->session->setAgencyConfirmationRoomToken(self::ROOM_TOKEN);
+		// no turn in flight: the seen message of the fixture is forgotten
+		$this->session->setTeamAgentSeenRoomToken(null);
+		$this->session->setTeamAgentSeenCommentId(null);
+
+		// the lookup must fail with a non-RoomNotFound error — a missing room
+		// is a deletion, not an uncheckable confirmation. When Talk is not
+		// installed, resolving its manager fails the same way already.
+		if (class_exists(\OCA\Talk\Manager::class)) {
+			$talkManager = $this->createMock(\OCA\Talk\Manager::class);
+			$talkManager->method('getRoomByToken')
+				->willThrowException(new \RuntimeException('Talk unreachable'));
+			$this->overwriteService(\OCA\Talk\Manager::class, $talkManager);
+		}
 
 		$this->sessionMapper->expects($this->never())->method('releasePendingActions');
 
 		$this->assertFalse($this->service->releaseUnanswerablePendingActions($this->session));
 		$this->assertSame('[{"name":"upload_file"}]', $this->session->getAgencyPendingActions());
 		$this->assertSame(self::COMMENT_ID, $this->session->getAgencyConfirmationCommentId());
+	}
+
+	/**
+	 * Pending actions without a tracked confirmation while a turn is still
+	 * in flight (seen message tracked) are kept: the confirmation fields
+	 * are committed last in a reply turn, so they may simply not exist yet.
+	 */
+	public function testReleaseUnanswerablePendingActionsKeepsActionsOfATurnInFlight(): void {
+		$this->session->setAgencyPendingActions('[{"name":"upload_file"}]');
+		$this->session->setAgencyConfirmationRoomToken(null);
+		$this->session->setAgencyConfirmationCommentId(null);
+		// the fixture keeps its seen message: a turn is in flight
+
+		$this->sessionMapper->expects($this->never())->method('releasePendingActions');
+
+		$this->assertFalse($this->service->releaseUnanswerablePendingActions($this->session));
+		$this->assertSame('[{"name":"upload_file"}]', $this->session->getAgencyPendingActions());
 	}
 
 	/**
@@ -471,10 +504,17 @@ class TeamAgentTalkServiceTest extends TestCase {
 	public function testConfirmationReactionSchedulesTheConfirmationFollowUp(): void {
 		$this->session->setAgencyConfirmationRoomToken(self::ROOM_TOKEN);
 		$this->session->setAgencyConfirmationCommentId(self::COMMENT_ID);
+		// the turn that posted the confirmation ended: its seen message
+		// was forgotten
+		$this->session->setTeamAgentSeenRoomToken(null);
+		$this->session->setTeamAgentSeenCommentId(null);
 
 		$sessionMapper = $this->createMock(SessionMapper::class);
 		$sessionMapper->method('getSessionById')->willReturn($this->session);
-		$sessionMapper->expects($this->once())->method('update');
+		$sessionMapper->expects($this->once())
+			->method('claimSeenMessage')
+			->with((int)$this->session->getId(), self::ROOM_TOKEN, self::COMMENT_ID)
+			->willReturn(1);
 		$service = $this->rebuildService($sessionMapper);
 
 		$this->chatService->expects($this->once())
@@ -489,8 +529,37 @@ class TeamAgentTalkServiceTest extends TestCase {
 			$this->getRoom(),
 		);
 
+		$this->assertSame(self::ROOM_TOKEN, $this->session->getTeamAgentSeenRoomToken());
+		$this->assertSame(self::COMMENT_ID, $this->session->getTeamAgentSeenCommentId());
 		$this->assertNull($this->session->getAgencyConfirmationRoomToken());
 		$this->assertNull($this->session->getAgencyConfirmationCommentId());
+	}
+
+	/**
+	 * A second reaction losing the atomic seen-message claim (a concurrent
+	 * reaction on the same confirmation already started the follow-up) is
+	 * ignored: no duplicate generation is scheduled.
+	 */
+	public function testConfirmationReactionLosingTheSeenClaimIsIgnored(): void {
+		$this->session->setAgencyConfirmationRoomToken(self::ROOM_TOKEN);
+		$this->session->setAgencyConfirmationCommentId(self::COMMENT_ID);
+		$this->session->setTeamAgentSeenRoomToken(null);
+		$this->session->setTeamAgentSeenCommentId(null);
+
+		$sessionMapper = $this->createMock(SessionMapper::class);
+		$sessionMapper->method('getSessionById')->willReturn($this->session);
+		$sessionMapper->method('claimSeenMessage')->willReturn(0);
+		$service = $this->rebuildService($sessionMapper);
+
+		$this->chatService->expects($this->never())->method('scheduleMessageGeneration');
+
+		$service->handleConfirmationReaction(
+			self::HUMAN_USER_ID,
+			self::SESSION_ID,
+			self::COMMENT_ID,
+			TeamAgentTalkService::REACTION_APPROVE,
+			$this->getRoom(),
+		);
 	}
 
 	/**
