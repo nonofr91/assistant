@@ -105,7 +105,7 @@ class TaskProcessingService {
 	 * @param string $userId
 	 * @param int $fileId
 	 * @param string $taskTypeId
-	 * @param string|null $customIdPrefix Custom task id prefix: callers whose task is not a file action must pass their own — only the 'file-action' prefix triggers the result file and notification of the file action listeners
+	 * @param string|null $customIdPrefix Custom task id prefix: callers whose task is not a file action must pass their own — only the 'file-action' prefix triggers the result file and notification of the file action listeners. The 'chat-dictation' prefix additionally deletes the input file when the task ends or cannot be scheduled
 	 * @return int The scheduled task ID
 	 * @throws Exception
 	 * @throws NotFoundException
@@ -136,6 +136,15 @@ class TaskProcessingService {
 			$this->taskProcessingManager->scheduleTask($task);
 		} catch (PreConditionNotMetException|ValidationException|Exception|UnauthorizedException $e) {
 			$this->logger->warning('Assistant runFileAction, impossible to schedule the task', ['exception' => $e]);
+			if ($customIdPrefix === 'chat-dictation') {
+				// a dictation input is transient and no task exists to trigger
+				// the cleanup listener: drop the uploaded wav now
+				try {
+					$this->rootFolder->getUserFolder($userId)->getFirstNodeById($fileId)?->delete();
+				} catch (\Throwable $cleanupException) {
+					$this->logger->debug('Failed to delete the dictation input file after a scheduling failure', ['exception' => $cleanupException]);
+				}
+			}
 			throw new Exception('Impossible to schedule the task');
 		}
 		$taskId = $task->getId();

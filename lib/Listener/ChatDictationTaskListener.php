@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\Assistant\Listener;
 
+use OCA\Assistant\AppInfo\Application;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
 use OCP\Files\IRootFolder;
@@ -36,7 +37,11 @@ class ChatDictationTaskListener implements IEventListener {
 			return;
 		}
 
-		$customId = $event->getTask()->getCustomId();
+		$task = $event->getTask();
+		if ($task->getAppId() !== Application::APP_ID) {
+			return;
+		}
+		$customId = $task->getCustomId();
 		if ($customId === null || preg_match('/^chat-dictation:(\d+)$/', $customId, $matches) !== 1) {
 			return;
 		}

@@ -258,6 +258,29 @@ class AssistantApiController extends OCSController {
 	}
 
 	/**
+	 * Delete an input file of the current user
+	 *
+	 * Removes a file previously uploaded through the input-file endpoint, when it
+	 * sits directly inside the user's assistant data folder — e.g. the wav of a
+	 * dictation whose transcription task could not be scheduled or is abandoned.
+	 *
+	 * @param int $fileId The ID of the file to delete
+	 * @return DataResponse<Http::STATUS_OK, list<empty>, array{}>|DataResponse<Http::STATUS_NOT_FOUND, array{error: string}, array{}>
+	 *
+	 * 200: The input file was deleted
+	 * 404: No such input file in the assistant data folder
+	 */
+	#[NoAdminRequired]
+	public function deleteInputFile(int $fileId): DataResponse {
+		try {
+			$this->assistantService->deleteInputFile($this->userId, $fileId);
+			return new DataResponse([]);
+		} catch (\OCP\Files\NotFoundException $e) {
+			return new DataResponse(['error' => 'No input file with this id'], Http::STATUS_NOT_FOUND);
+		}
+	}
+
+	/**
 	 * Get a file of the current user
 	 *
 	 * @param int $fileId The ID of the file that is requested

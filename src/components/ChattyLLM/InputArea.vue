@@ -383,14 +383,16 @@ export default {
 		},
 		async transcribeRecording(blob) {
 			this.isTranscribing = true
+			let fileId = null
 			try {
 				const formData = new FormData()
 				formData.append('data', blob)
 				formData.append('filename', 'chat-input.wav')
 				const upload = await axios.post(generateOcsUrl('/apps/assistant/api/v1/input-file'), formData)
-				const fileId = upload.data.ocs.data.fileId
+				fileId = upload.data.ocs.data.fileId
 				const schedule = await axios.post(
-					generateOcsUrl('/apps/assistant/api/v1/file-action/{fileId}/core:audio2text?customIdPrefix=chat-dictation', { fileId }),
+					generateOcsUrl('/apps/assistant/api/v1/file-action/{fileId}/core:audio2text', { fileId }),
+					{ customIdPrefix: 'chat-dictation' },
 				)
 				const transcript = await this.pollTranscriptionTask(schedule.data.ocs.data.taskId)
 				const text = (transcript ?? '').trim()
@@ -403,6 +405,12 @@ export default {
 					this.focus()
 				}
 			} catch (error) {
+				if (fileId !== null) {
+					// the client gave up on this dictation: its transient input
+					// file must not linger in the assistant folder
+					axios.delete(generateOcsUrl('/apps/assistant/api/v1/input-file/{fileId}', { fileId }))
+						.catch(() => {})
+				}
 				if (!this.isDestroyed) {
 					showError(
 						t('assistant', 'Could not transcribe the recorded audio')
@@ -415,9 +423,16 @@ export default {
 			}
 		},
 		pollTranscriptionTask(taskId) {
+			const MAX_ATTEMPTS = 240
+			const POLL_INTERVAL_MS = 1000
+			const MAX_CONSECUTIVE_FAILURES = 2
 			const poll = (resolve, reject, attempts, failures) => {
 				getTask(taskId)
 					.then(response => {
+						if (this.isDestroyed) {
+							reject(new Error('Polling cancelled'))
+							return
+						}
 						const task = response.data?.ocs?.data?.task
 						if (!task) {
 							reject(new Error('Empty task response'))
@@ -427,20 +442,18 @@ export default {
 							resolve(task.output?.output)
 						} else if (task.status === TASK_STATUS_STRING.failed || task.status === TASK_STATUS_STRING.cancelled) {
 							reject(new Error(task.userFacingErrorMessage || 'Transcription task failed'))
-						} else if (attempts >= 240) {
+						} else if (attempts >= MAX_ATTEMPTS) {
 							reject(new Error('Transcription task timed out'))
-						} else if (this.isDestroyed) {
-							reject(new Error('Polling cancelled'))
 						} else {
-							this.transcriptionPollTimer = setTimeout(() => poll(resolve, reject, attempts + 1, 0), 1000)
+							this.transcriptionPollTimer = setTimeout(() => poll(resolve, reject, attempts + 1, 0), POLL_INTERVAL_MS)
 						}
 					})
 					.catch(error => {
 						// tolerate a couple of transient poll failures before giving up
-						if (this.isDestroyed || failures >= 2) {
+						if (this.isDestroyed || failures >= MAX_CONSECUTIVE_FAILURES) {
 							reject(error)
 						} else {
-							this.transcriptionPollTimer = setTimeout(() => poll(resolve, reject, attempts + 1, failures + 1), 1000)
+							this.transcriptionPollTimer = setTimeout(() => poll(resolve, reject, attempts + 1, failures + 1), POLL_INTERVAL_MS)
 						}
 					})
 			}

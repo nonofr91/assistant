@@ -620,6 +620,24 @@ class AssistantService {
 	}
 
 	/**
+	 * Delete an input file previously stored in the user's assistant data folder.
+	 * Only files sitting directly inside that folder are deletable this way.
+	 *
+	 * @param string $userId
+	 * @param int $fileId
+	 * @throws \OCP\Files\NotFoundException when the folder holds no file with this id
+	 */
+	public function deleteInputFile(string $userId, int $fileId): void {
+		$assistantDataFolder = $this->getAssistantDataFolder($userId);
+		$node = $assistantDataFolder->getFirstNodeById($fileId);
+		if ($node instanceof File && $node->getParent()->getId() === $assistantDataFolder->getId()) {
+			$node->delete();
+			return;
+		}
+		throw new \OCP\Files\NotFoundException('No input file with id ' . $fileId);
+	}
+
+	/**
 	 * Get a folder inside the user's assistant data folder, creating it (and its parents) if needed
 	 *
 	 * @param string $userId
