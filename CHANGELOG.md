@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Document that scheduled tasks created by a team agent require Context Agent 2.13.0 or later @nonofr91 [#864](https://github.com/nextcloud/assistant/issues/864)
+
 ## 4.3.0 - 2026-12-15
 
 ### Added
