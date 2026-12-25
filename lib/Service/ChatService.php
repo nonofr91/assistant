@@ -231,6 +231,28 @@ class ChatService {
 	}
 
 	/**
+	 * Whether a message generation task of the session is scheduled or
+	 * running. A lookup failure reports true: the caller must not act as if
+	 * the session were idle when it cannot tell.
+	 */
+	public function hasPendingGenerationTask(?string $userId, int $sessionId): bool {
+		foreach ($this->getSessionGenerationCustomIds($sessionId) as $customId) {
+			try {
+				$tasks = $this->taskProcessingManager->getUserTasksByApp($userId, Application::APP_ID . ':chatty-llm', $customId);
+			} catch (\OCP\TaskProcessing\Exception\Exception|\JsonException $e) {
+				$this->logger->warning('Failed to get the generation tasks of a chat session', ['exception' => $e]);
+				return true;
+			}
+			foreach ($tasks as $task) {
+				if ($task->getStatus() === Task::STATUS_SCHEDULED || $task->getStatus() === Task::STATUS_RUNNING) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Cancel the scheduled and running tasks of the app matching the given custom id
 	 *
 	 * @return int The number of tasks that were actually cancelled

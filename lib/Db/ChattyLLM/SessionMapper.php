@@ -436,6 +436,97 @@ class SessionMapper extends QBMapper {
 	}
 
 	/**
+	 * Clear the pending Talk confirmation of the session, but only when the
+	 * stored reference still points at the given message: a follow-up
+	 * generation may already have posted a different confirmation by the
+	 * time the processed one is cleared.
+	 *
+	 * @param int $sessionId
+	 * @param string $roomToken
+	 * @param int $commentId
+	 * @return int the number of affected rows
+	 * @throws \OCP\DB\Exception
+	 */
+	public function clearPendingConfirmation(int $sessionId, string $roomToken, int $commentId): int {
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('agency_confirmation_room_token', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_NULL))
+			->set('agency_confirmation_comment_id', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_NULL))
+			->where($qb->expr()->eq('id', $qb->createPositionalParameter($sessionId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('agency_confirmation_room_token', $qb->createPositionalParameter($roomToken, IQueryBuilder::PARAM_STR)))
+			->andWhere($qb->expr()->eq('agency_confirmation_comment_id', $qb->createPositionalParameter($commentId, IQueryBuilder::PARAM_INT)));
+
+		return $qb->executeStatement();
+	}
+
+	/**
+	 * Claim a confirmation reaction: records the reacted message as the seen
+	 * message of the session, but only while the session still points at it
+	 * as its pending confirmation and no seen message is tracked. Two
+	 * concurrent reactions on the same confirmation serialize on this
+	 * update: only the first one commits, so a single follow-up is scheduled.
+	 *
+	 * @param int $sessionId
+	 * @param string $roomToken
+	 * @param int $commentId
+	 * @return int 1 when this call claimed the reaction, 0 when it lost
+	 * @throws \OCP\DB\Exception
+	 */
+	public function claimSeenMessage(int $sessionId, string $roomToken, int $commentId): int {
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('team_agent_seen_room_token', $qb->createPositionalParameter($roomToken, IQueryBuilder::PARAM_STR))
+			->set('team_agent_seen_comment_id', $qb->createPositionalParameter($commentId, IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('id', $qb->createPositionalParameter($sessionId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('agency_confirmation_room_token', $qb->createPositionalParameter($roomToken, IQueryBuilder::PARAM_STR)))
+			->andWhere($qb->expr()->eq('agency_confirmation_comment_id', $qb->createPositionalParameter($commentId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->isNull('team_agent_seen_comment_id'))
+			->andWhere($qb->expr()->isNull('team_agent_seen_room_token'));
+
+		return $qb->executeStatement();
+	}
+
+	/**
+	 * Release the pending actions of a session, but only when its tracked
+	 * confirmation fields still hold the given values: a confirmation posted
+	 * in between stays untouched instead of being overwritten with stale
+	 * data. The tracked confirmation fields are cleared too — either the
+	 * message is gone or there was none left.
+	 *
+	 * @param int $sessionId
+	 * @param string|null $roomToken
+	 * @param int|null $commentId
+	 * @return int the number of affected rows
+	 * @throws \OCP\DB\Exception
+	 */
+	public function releasePendingActions(int $sessionId, ?string $roomToken, ?int $commentId): int {
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('agency_pending_actions', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_NULL))
+			->set('agency_conversation_token', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_NULL))
+			->set('agency_confirmation_room_token', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_NULL))
+			->set('agency_confirmation_comment_id', $qb->createPositionalParameter(null, IQueryBuilder::PARAM_NULL))
+			->where($qb->expr()->eq('id', $qb->createPositionalParameter($sessionId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->isNotNull('agency_pending_actions'))
+			// a turn in flight marks its message as seen until the flow ends:
+			// its pending actions belong to it and must not be released
+			->andWhere($qb->expr()->isNull('team_agent_seen_comment_id'))
+			->andWhere($qb->expr()->isNull('team_agent_seen_room_token'));
+		if ($roomToken === null) {
+			$qb->andWhere($qb->expr()->isNull('agency_confirmation_room_token'));
+		} else {
+			$qb->andWhere($qb->expr()->eq('agency_confirmation_room_token', $qb->createPositionalParameter($roomToken, IQueryBuilder::PARAM_STR)));
+		}
+		if ($commentId === null) {
+			$qb->andWhere($qb->expr()->isNull('agency_confirmation_comment_id'));
+		} else {
+			$qb->andWhere($qb->expr()->eq('agency_confirmation_comment_id', $qb->createPositionalParameter($commentId, IQueryBuilder::PARAM_INT)));
+		}
+
+		return $qb->executeStatement();
+	}
+
+	/**
 	 * @param string $userId
 	 * @param list<int> $sessionIds
 	 * @return list<Session>
