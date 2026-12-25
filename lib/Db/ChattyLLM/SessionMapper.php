@@ -429,7 +429,8 @@ class SessionMapper extends QBMapper {
 			->where($qb->expr()->eq('id', $qb->createPositionalParameter($sessionId, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('agency_confirmation_room_token', $qb->createPositionalParameter($roomToken, IQueryBuilder::PARAM_STR)))
 			->andWhere($qb->expr()->eq('agency_confirmation_comment_id', $qb->createPositionalParameter($commentId, IQueryBuilder::PARAM_INT)))
-			->andWhere($qb->expr()->isNull('team_agent_seen_comment_id'));
+			->andWhere($qb->expr()->isNull('team_agent_seen_comment_id'))
+			->andWhere($qb->expr()->isNull('team_agent_seen_room_token'));
 
 		return $qb->executeStatement();
 	}
@@ -458,7 +459,8 @@ class SessionMapper extends QBMapper {
 			->andWhere($qb->expr()->isNotNull('agency_pending_actions'))
 			// a turn in flight marks its message as seen until the flow ends:
 			// its pending actions belong to it and must not be released
-			->andWhere($qb->expr()->isNull('team_agent_seen_comment_id'));
+			->andWhere($qb->expr()->isNull('team_agent_seen_comment_id'))
+			->andWhere($qb->expr()->isNull('team_agent_seen_room_token'));
 		if ($roomToken === null) {
 			$qb->andWhere($qb->expr()->isNull('agency_confirmation_room_token'));
 		} else {

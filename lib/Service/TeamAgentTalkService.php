@@ -1867,14 +1867,16 @@ class TeamAgentTalkService {
 			$room = $this->getRoomByToken($roomToken);
 		} catch (\OCA\Talk\Exceptions\RoomNotFoundException) {
 			return false;
-		} catch (\Throwable) {
+		} catch (\Throwable $e) {
+			$this->logger->info('Could not check the confirmation room of a team agent session, keeping its pending actions', ['roomToken' => $roomToken, 'exception' => $e]);
 			return true;
 		}
 		try {
 			/** @var \OCA\Talk\Chat\CommentsManager $commentsManager */
 			$commentsManager = Server::get(\OCA\Talk\Chat\CommentsManager::class);
 			$comment = $commentsManager->getCommentsById([(string)$commentId])[(string)$commentId] ?? null;
-		} catch (\Throwable) {
+		} catch (\Throwable $e) {
+			$this->logger->info('Could not look up the confirmation message of a team agent session, keeping its pending actions', ['roomToken' => $roomToken, 'commentId' => $commentId, 'exception' => $e]);
 			return true;
 		}
 		// Talk keeps deleted messages as tombstones (verb 'comment_deleted'),
@@ -1987,6 +1989,8 @@ class TeamAgentTalkService {
 				$session->setAgencyConfirmationRoomToken(null);
 				$session->setAgencyConfirmationCommentId(null);
 			}
+			// when $cleared is 0 a newer confirmation was committed in between:
+			// the entity fields are then stale and must never be persisted again
 		} catch (Exception $e) {
 			$this->logger->error('Failed to store the processed confirmation of the team agent session', ['exception' => $e]);
 		}

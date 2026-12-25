@@ -515,6 +515,9 @@ class TeamAgentTalkServiceTest extends TestCase {
 			->method('claimSeenMessage')
 			->with((int)$this->session->getId(), self::ROOM_TOKEN, self::COMMENT_ID)
 			->willReturn(1);
+		$sessionMapper->method('clearPendingConfirmation')
+			->with((int)$this->session->getId(), self::ROOM_TOKEN, self::COMMENT_ID)
+			->willReturn(1);
 		$service = $this->rebuildService($sessionMapper);
 
 		$this->chatService->expects($this->once())
