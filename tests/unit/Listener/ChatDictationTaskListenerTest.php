@@ -12,7 +12,7 @@ namespace OCA\Assistant\Tests\Unit\Listener;
 use OCA\Assistant\AppInfo\Application;
 use OCA\Assistant\Listener\ChatDictationTaskListener;
 use OCP\Files\File;
-use OCP\Files\Folder;
+use OCP\Files\IUserFolder;
 use OCP\Files\IRootFolder;
 use OCP\TaskProcessing\Events\TaskFailedEvent;
 use OCP\TaskProcessing\Events\TaskSuccessfulEvent;
@@ -48,7 +48,7 @@ class ChatDictationTaskListenerTest extends TestCase {
 	public function testSuccessfulTaskDeletesTheDictationInputFile(): void {
 		$file = $this->createMock(File::class);
 		$file->expects($this->once())->method('delete');
-		$userFolder = $this->createMock(Folder::class);
+		$userFolder = $this->createMock(IUserFolder::class);
 		$userFolder->method('getFirstNodeById')->with(42)->willReturn($file);
 		$this->rootFolder->method('getUserFolder')->with('user')->willReturn($userFolder);
 
@@ -62,7 +62,7 @@ class ChatDictationTaskListenerTest extends TestCase {
 	public function testFailedTaskDeletesTheDictationInputFile(): void {
 		$file = $this->createMock(File::class);
 		$file->expects($this->once())->method('delete');
-		$userFolder = $this->createMock(Folder::class);
+		$userFolder = $this->createMock(IUserFolder::class);
 		$userFolder->method('getFirstNodeById')->willReturn($file);
 		$this->rootFolder->method('getUserFolder')->willReturn($userFolder);
 
@@ -84,7 +84,7 @@ class ChatDictationTaskListenerTest extends TestCase {
 	 * An input file that is already gone is not an error.
 	 */
 	public function testMissingInputFileIsIgnored(): void {
-		$userFolder = $this->createMock(Folder::class);
+		$userFolder = $this->createMock(IUserFolder::class);
 		$userFolder->method('getFirstNodeById')->willReturn(null);
 		$this->rootFolder->method('getUserFolder')->willReturn($userFolder);
 
