@@ -542,7 +542,15 @@ class AssignmentsServiceTest extends TestCase {
 			->willReturn($session);
 		$this->teamAgentTalkService->method('releaseUnanswerablePendingActions')
 			->with($session)
-			->willReturn(true);
+			->willReturnCallback(function ($s) {
+				// mirror the real contract: a released session no longer
+				// carries pending actions nor a tracked confirmation
+				$s->setAgencyPendingActions(null);
+				$s->setAgencyConversationToken(null);
+				$s->setAgencyConfirmationRoomToken(null);
+				$s->setAgencyConfirmationCommentId(null);
+				return true;
+			});
 		$assignment = $this->assignmentWithRequester(9);
 		$this->assignmentMapper->method('find')
 			->with(self::TEAM_AGENT_USER_ID, 9)
