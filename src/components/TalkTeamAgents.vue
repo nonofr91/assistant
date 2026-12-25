@@ -6,6 +6,7 @@
 	<div class="talk-team-agents">
 		<NcNoteCard type="info">
 			{{ t('assistant', 'Team agents are dedicated Nextcloud user accounts with their own personality. Human users can invite them in Talk conversations, mention them and share items with them. Mentioning a team agent in a group conversation will cause it to reply in a private 1-1 Talk conversation between the team agent and the user. When a team agent is deleted, the related user can be deleted too.') }}
+			{{ t('assistant', 'Scheduled tasks created by a team agent require Context Agent 2.13.0 or later; earlier versions create them without a requester and their results are not delivered in Talk.') }}
 		</NcNoteCard>
 
 		<ul class="talk-team-agents__list">
