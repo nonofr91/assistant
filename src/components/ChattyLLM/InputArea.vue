@@ -111,6 +111,7 @@
 						v-model:is-recording="isRecording"
 						:compact="true"
 						:disabled="disabled"
+						:stop-title="dictationMode ? t('assistant', 'End recording and transcribe') : null"
 						@new-recording="onNewRecording"
 						@recording-ended="onRecordingEnded" />
 					<NcButton v-else
@@ -155,7 +156,7 @@ import axios from '@nextcloud/axios'
 import { getFilePickerBuilder, showError, showInfo } from '@nextcloud/dialogs'
 import { loadState } from '@nextcloud/initial-state'
 import { MAX_ATTACHED_FILES, MAX_TEXT_INPUT_LENGTH, TASK_STATUS_STRING } from '../../constants.js'
-import { getTask } from '../../assistant.js'
+import { cancelTask, getTask } from '../../assistant.js'
 import { uploadInputFile } from '../../utils.js'
 
 /*
@@ -350,11 +351,7 @@ export default {
 				this.transcribeRecording(blob)
 				return
 			}
-			const url = generateOcsUrl('/apps/assistant/api/v1/input-file')
-			const formData = new FormData()
-			formData.append('data', blob)
-			formData.append('filename', 'chat-input.wav')
-			axios.post(url, formData).then(response => {
+			uploadInputFile(new File([blob], 'chat-input.wav', { type: blob.type || 'audio/wav' })).then(response => {
 				this.$emit('submit-audio', response.data.ocs.data.fileId)
 			}).catch(error => {
 				showError(
@@ -384,19 +381,21 @@ export default {
 		async transcribeRecording(blob) {
 			this.isTranscribing = true
 			let fileId = null
+			let taskId = null
 			try {
-				const formData = new FormData()
-				formData.append('data', blob)
-				formData.append('filename', 'chat-input.wav')
-				const upload = await axios.post(generateOcsUrl('/apps/assistant/api/v1/input-file'), formData)
+				const upload = await uploadInputFile(new File([blob], 'chat-input.wav', { type: blob.type || 'audio/wav' }))
 				fileId = upload.data.ocs.data.fileId
 				const schedule = await axios.post(
 					generateOcsUrl('/apps/assistant/api/v1/file-action/{fileId}/core:audio2text', { fileId }),
 					{ customIdPrefix: 'chat-dictation' },
 				)
-				const transcript = await this.pollTranscriptionTask(schedule.data.ocs.data.taskId)
+				taskId = schedule.data.ocs.data.taskId
+				const transcript = await this.pollTranscriptionTask(taskId)
 				const text = (transcript ?? '').trim()
 				if (text) {
+					// chatContent may have been submitted while transcribing:
+					// appending then seeds the next message, which is the least
+					// surprising outcome for the user
 					this.$emit('update:chatContent', this.chatContent ? this.chatContent + ' ' + text : text)
 				} else if (!this.isDestroyed) {
 					showInfo(t('assistant', 'No speech was detected in the recording'))
@@ -405,6 +404,11 @@ export default {
 					this.focus()
 				}
 			} catch (error) {
+				if (taskId !== null) {
+					// release the task queue slot if the task is still pending;
+					// a finished task ignores the cancel request
+					cancelTask(taskId).catch(() => {})
+				}
 				if (fileId !== null) {
 					// the client gave up on this dictation: its transient input
 					// file must not linger in the assistant folder
@@ -423,7 +427,7 @@ export default {
 			}
 		},
 		pollTranscriptionTask(taskId) {
-			const MAX_ATTEMPTS = 240
+			const MAX_ATTEMPTS = 300
 			const POLL_INTERVAL_MS = 1000
 			const MAX_CONSECUTIVE_FAILURES = 2
 			const poll = (resolve, reject, attempts, failures) => {

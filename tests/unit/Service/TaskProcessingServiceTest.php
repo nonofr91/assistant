@@ -84,4 +84,32 @@ class TaskProcessingServiceTest extends TestCase {
 		$this->expectException(Exception::class);
 		$this->service->runFileAction('user', 42, AudioToText::ID, 'BAD_PREFIX!');
 	}
+
+	/**
+	 * When scheduling a chat-dictation task fails, the transient input wav
+	 * is deleted: no task exists to trigger the cleanup listener.
+	 */
+	public function testRunFileActionDeletesDictationInputOnScheduleFailure(): void {
+		$this->taskProcessingManager->method('scheduleTask')
+			->willThrowException(new Exception('nope'));
+		$this->assistantService->expects($this->once())
+			->method('deleteInputFile')
+			->with('user', 42);
+
+		$this->expectException(Exception::class);
+		$this->service->runFileAction('user', 42, AudioToText::ID, 'chat-dictation');
+	}
+
+	/**
+	 * The same failure for a regular file action keeps the input file:
+	 * it may still be reused by a manual retry.
+	 */
+	public function testRunFileActionKeepsInputOnScheduleFailureForOtherPrefixes(): void {
+		$this->taskProcessingManager->method('scheduleTask')
+			->willThrowException(new Exception('nope'));
+		$this->assistantService->expects($this->never())->method('deleteInputFile');
+
+		$this->expectException(Exception::class);
+		$this->service->runFileAction('user', 42, AudioToText::ID);
+	}
 }

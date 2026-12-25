@@ -11,9 +11,7 @@ namespace OCA\Assistant\Tests\Unit\Listener;
 
 use OCA\Assistant\AppInfo\Application;
 use OCA\Assistant\Listener\ChatDictationTaskListener;
-use OCP\Files\File;
-use OCP\Files\IRootFolder;
-use OCP\Files\IUserFolder;
+use OCA\Assistant\Service\AssistantService;
 use OCP\TaskProcessing\Events\TaskFailedEvent;
 use OCP\TaskProcessing\Events\TaskSuccessfulEvent;
 use OCP\TaskProcessing\Task;
@@ -24,15 +22,15 @@ use Test\TestCase;
 
 class ChatDictationTaskListenerTest extends TestCase {
 
-	private IRootFolder&MockObject $rootFolder;
+	private AssistantService&MockObject $assistantService;
 	private ChatDictationTaskListener $listener;
 
 	protected function setUp(): void {
 		parent::setUp();
 
-		$this->rootFolder = $this->createMock(IRootFolder::class);
+		$this->assistantService = $this->createMock(AssistantService::class);
 		$this->listener = new ChatDictationTaskListener(
-			$this->rootFolder,
+			$this->assistantService,
 			$this->createMock(LoggerInterface::class),
 		);
 	}
@@ -46,11 +44,9 @@ class ChatDictationTaskListenerTest extends TestCase {
 	 * user's assistant folder.
 	 */
 	public function testSuccessfulTaskDeletesTheDictationInputFile(): void {
-		$file = $this->createMock(File::class);
-		$file->expects($this->once())->method('delete');
-		$userFolder = $this->createMock(IUserFolder::class);
-		$userFolder->method('getFirstNodeById')->with(42)->willReturn($file);
-		$this->rootFolder->method('getUserFolder')->with('user')->willReturn($userFolder);
+		$this->assistantService->expects($this->once())
+			->method('deleteInputFile')
+			->with('user', 42);
 
 		$this->listener->handle(new TaskSuccessfulEvent($this->getTask('chat-dictation:42')));
 	}
@@ -60,21 +56,19 @@ class ChatDictationTaskListenerTest extends TestCase {
 	 * transient either way.
 	 */
 	public function testFailedTaskDeletesTheDictationInputFile(): void {
-		$file = $this->createMock(File::class);
-		$file->expects($this->once())->method('delete');
-		$userFolder = $this->createMock(IUserFolder::class);
-		$userFolder->method('getFirstNodeById')->willReturn($file);
-		$this->rootFolder->method('getUserFolder')->willReturn($userFolder);
+		$this->assistantService->expects($this->once())
+			->method('deleteInputFile')
+			->with('user', 42);
 
 		$this->listener->handle(new TaskFailedEvent($this->getTask('chat-dictation:42'), 'oops'));
 	}
 
 	/**
-	 * Tasks of another prefix or another app never touch the user folder:
+	 * Tasks of another prefix or another app never trigger a deletion:
 	 * a custom id collision must not delete files.
 	 */
 	public function testUnrelatedTasksAreIgnored(): void {
-		$this->rootFolder->expects($this->never())->method('getUserFolder');
+		$this->assistantService->expects($this->never())->method('deleteInputFile');
 
 		$this->listener->handle(new TaskSuccessfulEvent($this->getTask('file-action:42')));
 		$this->listener->handle(new TaskSuccessfulEvent($this->getTask('chat-dictation:42', 'other_app')));
@@ -84,9 +78,8 @@ class ChatDictationTaskListenerTest extends TestCase {
 	 * An input file that is already gone is not an error.
 	 */
 	public function testMissingInputFileIsIgnored(): void {
-		$userFolder = $this->createMock(IUserFolder::class);
-		$userFolder->method('getFirstNodeById')->willReturn(null);
-		$this->rootFolder->method('getUserFolder')->willReturn($userFolder);
+		$this->assistantService->method('deleteInputFile')
+			->willThrowException(new \OCP\Files\NotFoundException());
 
 		$this->listener->handle(new TaskSuccessfulEvent($this->getTask('chat-dictation:42')));
 

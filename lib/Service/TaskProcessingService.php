@@ -140,7 +140,7 @@ class TaskProcessingService {
 				// a dictation input is transient and no task exists to trigger
 				// the cleanup listener: drop the uploaded wav now
 				try {
-					$this->rootFolder->getUserFolder($userId)->getFirstNodeById($fileId)?->delete();
+					$this->assistantService->deleteInputFile($userId, $fileId);
 				} catch (\Throwable $cleanupException) {
 					$this->logger->debug('Failed to delete the dictation input file after a scheduling failure', ['exception' => $cleanupException]);
 				}

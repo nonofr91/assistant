@@ -10,9 +10,9 @@ declare(strict_types=1);
 namespace OCA\Assistant\Listener;
 
 use OCA\Assistant\AppInfo\Application;
+use OCA\Assistant\Service\AssistantService;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
-use OCP\Files\IRootFolder;
 use OCP\TaskProcessing\Events\TaskFailedEvent;
 use OCP\TaskProcessing\Events\TaskSuccessfulEvent;
 use Psr\Log\LoggerInterface;
@@ -27,7 +27,7 @@ use Psr\Log\LoggerInterface;
 class ChatDictationTaskListener implements IEventListener {
 
 	public function __construct(
-		private IRootFolder $rootFolder,
+		private AssistantService $assistantService,
 		private LoggerInterface $logger,
 	) {
 	}
@@ -48,9 +48,10 @@ class ChatDictationTaskListener implements IEventListener {
 
 		$inputFileId = (int)$matches[1];
 		try {
-			$inputFile = $this->rootFolder->getUserFolder($event->getTask()->getUserId())
-				->getFirstNodeById($inputFileId);
-			$inputFile?->delete();
+			// deleteInputFile only accepts files sitting directly inside the
+			// assistant data folder — a customId pointing at anything else is
+			// not ours to remove
+			$this->assistantService->deleteInputFile($task->getUserId(), $inputFileId);
 		} catch (\Throwable $e) {
 			$this->logger->warning('Failed to delete the dictation input file', [
 				'fileId' => $inputFileId,

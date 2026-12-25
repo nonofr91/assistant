@@ -265,10 +265,11 @@ class AssistantApiController extends OCSController {
 	 * dictation whose transcription task could not be scheduled or is abandoned.
 	 *
 	 * @param int $fileId The ID of the file to delete
-	 * @return DataResponse<Http::STATUS_OK, list<empty>, array{}>|DataResponse<Http::STATUS_NOT_FOUND, array{error: string}, array{}>
+	 * @return DataResponse<Http::STATUS_OK, list<empty>, array{}>|DataResponse<Http::STATUS_NOT_FOUND, array{error: string}, array{}>|DataResponse<Http::STATUS_INTERNAL_SERVER_ERROR, array{error: string}, array{}>
 	 *
 	 * 200: The input file was deleted
 	 * 404: No such input file in the assistant data folder
+	 * 500: The input file could not be deleted
 	 */
 	#[NoAdminRequired]
 	public function deleteInputFile(int $fileId): DataResponse {
@@ -277,6 +278,9 @@ class AssistantApiController extends OCSController {
 			return new DataResponse([]);
 		} catch (\OCP\Files\NotFoundException $e) {
 			return new DataResponse(['error' => 'No input file with this id'], Http::STATUS_NOT_FOUND);
+		} catch (\Throwable $e) {
+			$this->logger->error('Failed to delete input file ' . $fileId, ['exception' => $e]);
+			return new DataResponse(['error' => 'Could not delete the input file'], Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
 	}
 

@@ -31,7 +31,7 @@
 		</div>
 		<NcButton v-if="isRecording"
 			variant="success"
-			:title="t('assistant', 'End recording and send')"
+			:title="stopTitle || t('assistant', 'End recording and send')"
 			@click="stop">
 			<template #icon>
 				<CheckIcon />
@@ -77,6 +77,10 @@ export default {
 		compact: {
 			type: Boolean,
 			default: false,
+		},
+		stopTitle: {
+			type: String,
+			default: null,
 		},
 	},
 
@@ -125,6 +129,11 @@ export default {
 
 	beforeUnmount() {
 		this.killStreams()
+		if (this.isRecording) {
+			// never leave the parent thinking a recording is still going
+			this.$emit('update:is-recording', false)
+			this.$emit('recording-ended')
+		}
 	},
 
 	methods: {
