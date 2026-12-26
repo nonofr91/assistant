@@ -588,4 +588,66 @@ class AssistantServiceTest extends TestCase {
 		$this->service->saveOutputFile(self::USER_ID, self::TASK_ID, self::FILE_ID);
 	}
 
+	private function mockAssistantDataFolder(): Folder&MockObject {
+		$dataFolder = $this->createMock(Folder::class);
+		$dataFolder->method('isCreatable')->willReturn(true);
+		$dataFolder->method('getId')->willReturn(777);
+		$userFolder = $this->createMock(IUserFolder::class);
+		$userFolder->method('nodeExists')->willReturn(true);
+		$userFolder->method('get')->willReturn($dataFolder);
+		$this->rootFolder->method('getUserFolder')->with(self::USER_ID)->willReturn($userFolder);
+		return $dataFolder;
+	}
+
+	/**
+	 * A file sitting directly inside the assistant data folder is deleted.
+	 */
+	public function testDeleteInputFileDeletesDirectChild(): void {
+		$dataFolder = $this->mockAssistantDataFolder();
+		$file = $this->createMock(File::class);
+		$file->method('getParent')->willReturn($dataFolder);
+		$file->expects($this->once())->method('delete');
+		$dataFolder->method('getFirstNodeById')->with(self::FILE_ID)->willReturn($file);
+
+		$this->service->deleteInputFile(self::USER_ID, self::FILE_ID);
+	}
+
+	/**
+	 * getFirstNodeById resolves nested nodes too: an id pointing inside a
+	 * subfolder of the data folder is not ours to delete.
+	 */
+	public function testDeleteInputFileRejectsNestedNode(): void {
+		$dataFolder = $this->mockAssistantDataFolder();
+		$file = $this->createMock(File::class);
+		$file->method('getParent')->willReturn($this->createMock(Folder::class));
+		$file->expects($this->never())->method('delete');
+		$dataFolder->method('getFirstNodeById')->with(self::FILE_ID)->willReturn($file);
+
+		$this->expectException(\OCP\Files\NotFoundException::class);
+		$this->service->deleteInputFile(self::USER_ID, self::FILE_ID);
+	}
+
+	/**
+	 * An id resolving to a folder would delete it recursively: reject.
+	 */
+	public function testDeleteInputFileRejectsFolderNode(): void {
+		$dataFolder = $this->mockAssistantDataFolder();
+		$dataFolder->method('getFirstNodeById')->with(self::FILE_ID)
+			->willReturn($this->createMock(Folder::class));
+
+		$this->expectException(\OCP\Files\NotFoundException::class);
+		$this->service->deleteInputFile(self::USER_ID, self::FILE_ID);
+	}
+
+	/**
+	 * An id with no matching node is rejected as not found.
+	 */
+	public function testDeleteInputFileUnknownId(): void {
+		$dataFolder = $this->mockAssistantDataFolder();
+		$dataFolder->method('getFirstNodeById')->willReturn(null);
+
+		$this->expectException(\OCP\Files\NotFoundException::class);
+		$this->service->deleteInputFile(self::USER_ID, self::FILE_ID);
+	}
+
 }
