@@ -258,6 +258,33 @@ class AssistantApiController extends OCSController {
 	}
 
 	/**
+	 * Delete an input file of the current user
+	 *
+	 * Removes a file previously uploaded through the input-file endpoint, when it
+	 * sits directly inside the user's assistant data folder — e.g. the wav of a
+	 * dictation whose transcription task could not be scheduled or is abandoned.
+	 *
+	 * @param int $fileId The ID of the file to delete
+	 * @return DataResponse<Http::STATUS_OK, list<empty>, array{}>|DataResponse<Http::STATUS_NOT_FOUND, array{error: string}, array{}>|DataResponse<Http::STATUS_INTERNAL_SERVER_ERROR, array{error: string}, array{}>
+	 *
+	 * 200: The input file was deleted
+	 * 404: No such input file in the assistant data folder
+	 * 500: The input file could not be deleted
+	 */
+	#[NoAdminRequired]
+	public function deleteInputFile(int $fileId): DataResponse {
+		try {
+			$this->assistantService->deleteInputFile($this->userId, $fileId);
+			return new DataResponse([]);
+		} catch (\OCP\Files\NotFoundException $e) {
+			return new DataResponse(['error' => 'No input file with this id'], Http::STATUS_NOT_FOUND);
+		} catch (\Throwable $e) {
+			$this->logger->error('Failed to delete input file ' . $fileId, ['exception' => $e]);
+			return new DataResponse(['error' => 'Could not delete the input file'], Http::STATUS_INTERNAL_SERVER_ERROR);
+		}
+	}
+
+	/**
 	 * Get a file of the current user
 	 *
 	 * @param int $fileId The ID of the file that is requested
@@ -468,15 +495,16 @@ class AssistantApiController extends OCSController {
 	 *
 	 * @param int $fileId The input file ID
 	 * @param string $taskTypeId The task type of the operation to perform
-	 * @return DataResponse<Http::STATUS_OK, array{version: float, tooltip: string}, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, array{error: string}, array{}>
+	 * @param string|null $customIdPrefix Task custom id prefix for callers that poll the task themselves and do not want the file action post-processing ([a-z0-9-], defaults to 'file-action')
+	 * @return DataResponse<Http::STATUS_OK, array{version: float, tooltip: string, taskId: int}, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, array{error: string}, array{}>
 	 *
 	 * 200: The task has been scheduled successfully
 	 * 400: There was an issue while scheduling the task
 	 */
 	#[NoAdminRequired]
-	public function runFileAction(int $fileId, string $taskTypeId): DataResponse {
+	public function runFileAction(int $fileId, string $taskTypeId, ?string $customIdPrefix = null): DataResponse {
 		try {
-			$this->taskProcessingService->runFileAction($this->userId, $fileId, $taskTypeId);
+			$taskId = $this->taskProcessingService->runFileAction($this->userId, $fileId, $taskTypeId, $customIdPrefix);
 			$message = $this->l10n->t('Assistant task submitted');
 			if ($taskTypeId === AudioToText::ID) {
 				$message = $this->l10n->t('Transcription task submitted');
@@ -494,6 +522,7 @@ class AssistantApiController extends OCSController {
 			return new DataResponse([
 				'version' => 0.1,
 				'tooltip' => $message,
+				'taskId' => $taskId,
 			]);
 		} catch (Exception|Throwable $e) {
 			return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);

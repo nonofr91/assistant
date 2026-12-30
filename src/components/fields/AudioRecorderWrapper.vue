@@ -31,7 +31,7 @@
 		</div>
 		<NcButton v-if="isRecording"
 			variant="success"
-			:title="t('assistant', 'End recording and send')"
+			:title="stopTitle || t('assistant', 'End recording and send')"
 			@click="stop">
 			<template #icon>
 				<CheckIcon />
@@ -78,10 +78,15 @@ export default {
 			type: Boolean,
 			default: false,
 		},
+		stopTitle: {
+			type: String,
+			default: null,
+		},
 	},
 
 	emits: [
 		'new-recording',
+		'recording-ended',
 		'update:is-recording',
 	],
 
@@ -124,10 +129,20 @@ export default {
 
 	beforeUnmount() {
 		this.killStreams()
+		if (this.isRecording) {
+			// never leave the parent thinking a recording is still going
+			this.$emit('update:is-recording', false)
+			this.$emit('recording-ended')
+		}
 	},
 
 	methods: {
 		async start() {
+			// A stopped MediaRecorder still runs its onstop callback before
+			// being reset — ignore clicks while it finalizes
+			if (this.mediaRecorder !== null) {
+				return
+			}
 			if (!OCA.Assistant.encoderRegistered) {
 				await register(await connect())
 				OCA.Assistant.encoderRegistered = true
@@ -213,6 +228,7 @@ export default {
 				this.$emit('update:is-recording', false)
 			}
 			this.resetComponentData()
+			this.$emit('recording-ended')
 		},
 
 		/**
