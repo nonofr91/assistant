@@ -608,6 +608,7 @@ class ChatServiceTest extends TestCase {
 			'getSessionExport' => fn () => $this->service->getSessionExport(self::TEST_USER, $sessionId),
 			'getSessionMessage' => fn () => $this->service->getSessionMessage(self::TEST_USER, $sessionId, $messageId),
 			'getSessionMessages' => fn () => $this->service->getSessionMessages(self::TEST_USER, $sessionId),
+			'hasPendingGenerationTask' => fn () => $this->service->hasPendingGenerationTask(self::TEST_USER, $sessionId),
 			'regenerateMessage' => fn () => $this->service->regenerateMessage(self::TEST_USER, $sessionId, $messageId),
 			'scheduleAssignmentMessageGeneration' => fn () => $this->service->scheduleAssignmentMessageGeneration(self::TEST_USER, $sessionId),
 			'scheduleMessageGeneration' => fn () => $this->service->scheduleMessageGeneration(self::TEST_USER, $sessionId),
@@ -633,7 +634,7 @@ class ChatServiceTest extends TestCase {
 				$result = $call();
 				// cancelPendingGenerationTasks returns the number of cancelled tasks,
 				// a non-zero count would mean it cancelled another user's tasks
-				$this->assertTrue($result === null || (is_int($result) && $result === 0), $name . ' returned data of another user');
+				$this->assertTrue($result === null || (is_int($result) && $result === 0) || (is_bool($result) && $result === false), $name . ' returned data of another user');
 			} catch (NotFoundException) {
 				// refused
 			}

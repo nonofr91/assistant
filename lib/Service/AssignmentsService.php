@@ -225,11 +225,33 @@ class AssignmentsService {
 			} catch (MultipleObjectsReturnedException $e) {
 				throw new InternalException(previous: $e);
 			}
-			if ($session->getAgencyPendingActions() !== null) {
-				$this->logger->debug('Skipping assignment run as the last run still has pending actions');
-				return;
+			try {
+				$assignment = $this->assignmentMapper->find($userId, $assignmentId);
+			} catch (DoesNotExistException $e) {
+				if ($session->getAgencyPendingActions() !== null) {
+					// the assignment is gone while the session still tracks
+					// pending actions: skip quietly, the pending check below
+					// would have done before the lookup ran first
+					$this->logger->debug('Skipping assignment run: assignment ' . $assignmentId . ' is gone while its session still has pending actions');
+					return;
+				}
+				throw $e;
 			}
-			$assignment = $this->assignmentMapper->find($userId, $assignmentId);
+			if ($session->getAgencyPendingActions() !== null) {
+				// Only Talk-ordered assignments release pending actions here: a personal
+				// task keeps them answerable through the web UI, and an active
+				// confirmation follow-up must finish before the run is tried again.
+				if ($assignment->getRequesterUserId() !== null
+					&& !$this->chatService->hasPendingGenerationTask($userId, (int)$session->getId())
+					&& $this->teamAgentTalkService->releaseUnanswerablePendingActions($session)) {
+					// the confirmation can never be answered anymore (retired, or its
+					// Talk message was deleted): the run proceeds instead of skipping
+					$this->logger->debug('Released the pending actions of an unanswerable confirmation for assignment ' . $assignmentId);
+				} else {
+					$this->logger->debug('Skipping assignment run as the last run still has pending actions');
+					return;
+				}
+			}
 			if ($assignment->getRequesterUserId() !== null
 				&& !$this->teamAgentsService->canRequesterAccessTeamAgent($session, $assignment->getRequesterUserId())) {
 				// the requester lost the access to the team agent since they ordered the task:
